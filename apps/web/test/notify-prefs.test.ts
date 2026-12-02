@@ -260,9 +260,11 @@ it("tasks_open is the งานรอทำ row count from task-rows.ts: one per
   ]);
   expect(await tasks(employee)).toBe(3);
   expect(await tasks(owner)).toBe(4);
-  // A draft whose latest revision uses certified tw-1 waits on it: one more row for the owner. The drafts row stays one grouped row.
+  // A draft on sealed td v1 waits on certified td v2: one more row for the owner. The drafts row stays one grouped row.
   await env.FACTORY.batch([
-    env.FACTORY.prepare("INSERT INTO brand_revisions (revision_id,brand_id,revision,template_version_id,form_artifact_id,config_json,created_by,created_at) VALUES ('draft-a-1','draft-a',1,'tw-1','fa-nav','{}','owner',?1)").bind(at),
+    env.FACTORY.prepare("INSERT INTO templates(template_id,name,framework,created_by,created_at,archived_at) VALUES ('td','Drafted','astro','owner',?1,NULL)").bind(at),
+    env.FACTORY.prepare("INSERT INTO template_versions(template_version_id,template_id,version,sha256,r2_key,status,sealed_by,sealed_at,created_by,created_at) VALUES ('td-1','td',1,'td-sha','td','sealed','owner',?1,'owner',?1),('td-2','td',2,'td2-sha','td2','certified',NULL,NULL,'owner',?1)").bind(at),
+    env.FACTORY.prepare("INSERT INTO brand_revisions (revision_id,brand_id,revision,template_version_id,form_artifact_id,config_json,created_by,created_at) VALUES ('draft-a-1','draft-a',1,'td-1','fa-nav','{}','owner',?1)").bind(at),
   ]);
   expect(await tasks(employee)).toBe(3);
   expect(await tasks(owner)).toBe(5);

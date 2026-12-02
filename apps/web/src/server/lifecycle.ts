@@ -739,8 +739,8 @@ const CORE_READ_CONCURRENCY = 6;
  * - `template_approved` is false while the newest version of the brand's template (highest `version`) waits for approval
  *   (status certified) and is not older than the deployed one. A later sealed version supersedes an older certified one.
  *   `template_waiting_id` is that version, so the Templates screen can open it.
- * - `drafts` holds, per draft brand whose latest revision uses a version awaiting approval (status certified), the same two
- *   template fields. It stays apart from `brands`, so the Brands screen buttons and chips never see drafts; only งานรอทำ reads it.
+ * - `drafts` holds, per draft brand whose latest revision's template has its newest version awaiting approval (status certified,
+ *   same rule as above), the same two template fields. It stays apart from `brands`, so the Brands screen buttons and chips never see drafts; only งานรอทำ reads it.
  * The D1 reads of all brands run as one batch; only the core getBrand reads remain one per brand, capped at 6 in flight.
  */
 export async function readBrandChecklists(env: Env, ctx: AdminRequestContext): Promise<Response> {
@@ -754,10 +754,12 @@ export async function readBrandChecklists(env: Env, ctx: AdminRequestContext): P
       WHERE b.status = 'live' ORDER BY b.brand_id`),
     env.FACTORY.prepare("SELECT brand_id,item,evidence_json,confirmed_by,confirmed_role,confirmed_at FROM brand_checklist WHERE brand_id IN (SELECT brand_id FROM brands WHERE status = 'live') ORDER BY item"),
     smokeFinalUrlStatement(env.FACTORY, null),
-    env.FACTORY.prepare(`SELECT b.brand_id, v.template_version_id AS template_waiting_id
+    // A draft is written on a sealed version only, so it waits the way a live brand does: on the newest version of its template.
+    env.FACTORY.prepare(`SELECT b.brand_id,
+      (SELECT n.template_version_id FROM template_versions n WHERE n.template_id = v.template_id AND n.status = 'certified' AND n.version >= v.version AND n.version = (SELECT MAX(m.version) FROM template_versions m WHERE m.template_id = v.template_id)) AS template_waiting_id
       FROM brands b
       JOIN brand_revisions r ON r.revision_id = (SELECT revision_id FROM brand_revisions WHERE brand_id = b.brand_id ORDER BY revision DESC LIMIT 1)
-      JOIN template_versions v ON v.template_version_id = r.template_version_id AND v.status = 'certified'
+      JOIN template_versions v ON v.template_version_id = r.template_version_id
       WHERE b.status = 'draft' ORDER BY b.brand_id`),
   ]);
   const brands = brandRows!.results as Array<{ brand_id: string; template_waiting_id: string | null }>;
@@ -768,7 +770,8 @@ export async function readBrandChecklists(env: Env, ctx: AdminRequestContext): P
     const read = await assembleChecklist(env, ctx, brand.brand_id, stored.get(brand.brand_id) ?? [], finalUrls.get(brand.brand_id) ?? null);
     return [brand.brand_id, { checklist: read.rows, template_approved: brand.template_waiting_id === null, template_waiting_id: brand.template_waiting_id, ...(read.unknown ? { unknown: true } : {}) }] as const;
   });
-  const drafts = (draftRows!.results as Array<{ brand_id: string; template_waiting_id: string }>)
+  const drafts = (draftRows!.results as Array<{ brand_id: string; template_waiting_id: string | null }>)
+    .filter((brand): brand is { brand_id: string; template_waiting_id: string } => brand.template_waiting_id !== null)
     .map((brand) => [brand.brand_id, { template_approved: false, template_waiting_id: brand.template_waiting_id }] as const);
   return json(200, { brands: Object.fromEntries(entries), drafts: Object.fromEntries(drafts) });
 }

@@ -81,19 +81,19 @@ describe("GET /api/brands/checklists", () => {
     expect(entry.template_waiting_id).toBe("tv-cert");
   });
 
-  it("lists under drafts, and never under brands, a draft whose latest revision uses a version awaiting approval", async () => {
-    const waiting = await draft("batch-draft-waiting.example");
-    const sealedDraft = await draft("batch-draft-sealed.example");
-    // The draft's latest revision moves to certified tv-cert; the other draft stays on sealed tv-1.
-    await env.FACTORY.prepare("UPDATE brand_revisions SET template_version_id='tv-cert' WHERE brand_id=?1").bind(waiting).run();
+  it("lists under drafts, and never under brands, a draft whose template has a newer version awaiting approval", async () => {
+    // Drafts are written on sealed versions only. tpl-1 has certified v2 tv-cert above sealed tv-1; tpl-3 has nothing waiting.
+    const waiting = await draft("batch-draft-waiting.example", "tv-1");
+    const sealedDraft = await draft("batch-draft-sealed.example", "tv-3");
     const body = await batch(owner);
-    expect(body.drafts).toEqual({ [waiting]: { template_approved: false, template_waiting_id: "tv-cert" } });
+    expect(body.drafts[waiting]).toEqual({ template_approved: false, template_waiting_id: "tv-cert" });
+    expect(body.drafts[sealedDraft]).toBeUndefined();
     expect(body.brands[waiting]).toBeUndefined();
     expect(body.brands[sealedDraft]).toBeUndefined();
     // Once live, the brand leaves drafts and its entry under brands carries the wait.
     await goLive(waiting);
     const live = await batch(owner);
-    expect(live.drafts).toEqual({});
+    expect(live.drafts[waiting]).toBeUndefined();
     expect(live.brands[waiting]!.template_waiting_id).toBe("tv-cert");
   });
 
