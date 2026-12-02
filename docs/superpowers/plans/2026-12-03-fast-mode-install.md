@@ -127,6 +127,17 @@ The Brands screen shows "Fast Mode" beside the new-brand button for an owner. `o
 - [ ] Tests: owner sees the button and an employee does not; submit sends the fields; rejected issues list rule, file, message and fix; `confirm_warnings` shows the list and the second button resends with confirmation; changing the file clears a pending confirmation; conflict offers to open the brand; success calls `onStarted`.
 - [ ] Run: fail. Implement. Run: pass. Commit.
 
+### Codex plan review: amendments (they override the tasks above)
+
+1. Task 4 applies `sessionWriteAllowed` before the body is read; a cross-site request gets 403 and calls no binding.
+2. Task 2 lints, extracts, hashes and stores one file map: `normalizeRoot(templateZipRoot(readZip(zip)))`, after `detectTemplateZip`. Test: `dist/` wrapped ZIP with an outside file stores only `dist/` content.
+3. Replacement inserts a new revision (number + 1) in one batch gated on the brand state and latest revision, instead of `updateDraft`. Retry refuses an install whose `to_revision_id` is not the latest revision while the brand was never live.
+4. The Fast Mode deny list includes retired brands and excludes only the replacement brand.
+5. `template_id` is `fast-` plus 20 hex characters of the ZIP SHA-256, name `Fast: <domain> <8 hex>`, always version 1. Both picker reads also filter `seal_mode = 'reviewed'`. `fastTemplateId(domain)` is dropped.
+6. A replacement with blank contact removes the stored contact and keeps the other profile groups.
+7. `LifecycleBrandSummary.seal_mode` (optional) feeds the brand detail pill.
+8. Task 6 runs root `bun run typecheck` and `bun run test`; a factory test runs the install preflight on a fast-sealed row.
+
 ### Task 6: Verification and review
 
 - [ ] `bun run typecheck` at root: exit 0. Suites of contracts, factory-db, factory, template-mcp and web pass, or a failure is shown to exist on `7d91e4b`.
