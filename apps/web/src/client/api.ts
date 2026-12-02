@@ -2,7 +2,7 @@ import { TrafficBreakdownResponse, type TemplateThemeVars, type TrafficPeriod, t
 import { BrandThemeVarsResponse, TemplateThemeVarsResponse } from "@anjuna/contracts";
 import { AlertStateRow, NotificationLogRow } from "@anjuna/contracts";
 import { z } from "zod";
-import { ALERT_STATES_PAGE_MAX, AlertStatesResponse, BrandAssetKind, BrandAssetListResponse, BrandAssetSummary, BrandRevisionsResponse, BuilderKeyCreateResponse, DeployHistoryResponse, type DeployHistoryQuery, BuilderKeyListResponse, BuilderKeySummary, LatestUpgradeResponse, SealedTemplatesResponse, SiteTextDefaultsResponse, TemplateApproveResponse, TemplateArchiveResponse, TemplateCategoryAssignResponse, TemplateCategoryCreateResponse, TemplateDetailResponse, TemplateListResponse, TemplateSubmitResult, TrafficRiskResponse, UpdateBrandDraftResponse, type RiskPeriod } from "@anjuna/contracts";
+import { ALERT_STATES_PAGE_MAX, AlertStatesResponse, BrandAssetKind, BrandAssetListResponse, BrandAssetSummary, BrandRevisionsResponse, BuilderKeyCreateResponse, DeployHistoryResponse, type DeployHistoryQuery, BuilderKeyListResponse, BuilderKeySummary, LatestUpgradeResponse, SealedTemplatesResponse, SiteTextDefaultsResponse, TemplateApproveResponse, TemplateArchiveResponse, TemplateCategoryAssignResponse, TemplateCategoryCreateResponse, TemplateDetailResponse, TemplateListResponse, FastInstallResponse, TemplateSubmitResult, TrafficRiskResponse, UpdateBrandDraftResponse, type RiskPeriod } from "@anjuna/contracts";
 import { AddSuppressionResponse, GetLeadResponse, LeadsResponse, RemoveSuppressionResponse, SuppressionsResponse, type LeadOutcome, type SuppressionReason, type SuppressionSource } from "@anjuna/contracts";
 import { ClientErrorsResponse, TrafficRealtimeResponse, TrafficReportResponse, type TrafficLogPeriod } from "@anjuna/contracts"; // spec traffic
 import { AdkitDirectoryResponse, AdkitJobCreateResponse, ConversionSetupStateResponse, PanelCampaignsResponse, TerminalJobResponse, TerminalRunResponse, type CampaignJobCreateRequest, type TerminalRunRequest } from "@anjuna/contracts";
@@ -237,6 +237,14 @@ export const api = {
     body.set("template_id", fields.template_id);
     body.set("file", file);
     return request<unknown>("POST", "/api/templates/import-zip", body).then((result) => TemplateSubmitResult.parse(result));
+  },
+  /** Fast Mode, owner only: one submit seals the ZIP, creates the brand and starts the install. */
+  fastInstall: (fields: Record<string, string>, file: File, confirmWarnings: boolean) => {
+    const body = new FormData();
+    for (const [key, value] of Object.entries(fields)) body.set(key, value);
+    body.set("confirm_warnings", confirmWarnings ? "1" : "");
+    body.set("file", file);
+    return request<unknown>("POST", "/api/brands/fast-install", body).then((result) => FastInstallResponse.parse(result));
   },
   sealedTemplates: () => request<unknown>("GET", "/api/templates/sealed").then((body) => SealedTemplatesResponse.parse(body)),
   me: () => request<{ user: Me }>("GET", "/api/me").then((r) => r.user),

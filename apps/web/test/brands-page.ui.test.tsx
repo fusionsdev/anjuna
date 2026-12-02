@@ -125,6 +125,18 @@ const sortSelect = () => screen.getByLabelText(/เรียงลำดับ/)
 const funnelPaths = () => requests.filter((r) => r.path.startsWith("/api/funnel?")).map((r) => r.path);
 
 describe("brands table for the Owner", () => {
+  it("shows Fast Mode to an owner only, and the Fast pill on a Fast Mode brand", async () => {
+    routes.set("GET /api/lifecycle/brands", () => json({ brands: lifecycleRows.map((row) => (row.brand_id === "brand-al" ? { ...row, seal_mode: "fast" } : row)) }));
+    const view = render(<BrandLifecycle me={owner} routeBrandId="brand-al" />);
+    expect(await screen.findByText("Fast")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fast Mode" }));
+    expect(screen.getByRole("dialog", { name: "Fast Mode" })).toBeTruthy();
+    view.unmount();
+    render(<BrandLifecycle me={employee} />);
+    await waitFor(() => expect(names().length).toBe(4));
+    expect(screen.queryByRole("button", { name: "Fast Mode" })).toBeNull();
+  });
+
   it("lists spend and leads with the Google Ads chip, issues first, and no profit column", async () => {
     render(<BrandLifecycle me={owner} />);
     await waitFor(() => expect(names()).toEqual(["alpha.test", "creditsgene.test", "floatsme.test", "wizard.test"]));
