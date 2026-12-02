@@ -55,7 +55,7 @@ function draftBody(row: DraftRow & { status: WizardStatus }) {
     brand: { brand_id: row.brand_id, name: row.name, domain: row.domain, keyword_default: row.keyword_default, status: row.status },
     revision: { revision_id: row.revision_id, revision: row.revision, template_version_id: row.template_version_id, form_artifact_id: row.form_artifact_id },
     ...(profile ? { profile } : {}),
-    ...(row.seal_mode ? { seal_mode: row.seal_mode } : {}),
+    ...(row.seal_mode === "fast" ? { seal_mode: row.seal_mode } : {}),
     // The live revision this read saw. wizard-redeploy refuses a save whose base no longer matches it.
     ...(row.status === "live" && row.current_revision_id ? { base_revision_id: row.current_revision_id } : {}),
   });

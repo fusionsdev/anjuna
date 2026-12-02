@@ -2102,7 +2102,7 @@ describe("production lifecycle Workflow.run integration (local-only)", () => {
         });
         it("retries a transient D1 error and then collects the brands", async () => {
           const p = await prepare();
-          failD1(p.f, /^SELECT template_id, status FROM template_versions/);
+          failD1(p.f, /^SELECT template_id, status, seal_mode FROM template_versions/);
           const s = steps();
           await p.run(s);
           expect(s.attempts.get("collect_upgrade")).toBe(2);

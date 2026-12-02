@@ -35,7 +35,7 @@ import { callCore } from "./core.js";
 import { checklistSteps, drainRouteRow, smokeFinalUrlRow, smokeFinalUrlRows, smokeFinalUrlStatement } from "./drain-route-checklist.js";
 import { draftIssues, generateBrand } from "./generate.js";
 import { authorizePanel } from "./panel-roles.js";
-import { queueInstallRetry } from "./retry-install.js";
+import { notReplacedSql, queueInstallRetry } from "./retry-install.js";
 import { asTimestamp } from "./timestamps.js";
 import { latestUpgrade } from "./upgrade-outcomes.js";
 
@@ -268,9 +268,9 @@ export async function startInstall(request: Request, env: Env, ctx: AdminRequest
   if (!brand) return json(404, { error: "not_found", resource: "brand" });
   if (brand.status !== "draft" && brand.status !== "failed") return json(409, { error: "conflict", message: "Only draft or failed brands can be installed" });
   const body = await request.json().catch(() => ({})) as { revision_id?: string };
-  // A never-live brand installs its latest revision: Fast Mode adds one when the owner replaces the ZIP of a failed install.
+  // A never-live brand installs its latest draft revision: Fast Mode adds one when the owner replaces the ZIP of a failed install.
   const revision = body.revision_id === undefined && brand.current_revision_id === null
-    ? await env.FACTORY.prepare("SELECT revision_id FROM brand_revisions WHERE brand_id = ?1 ORDER BY revision DESC LIMIT 1").bind(brandId).first<{ revision_id: string }>()
+    ? await env.FACTORY.prepare("SELECT revision_id FROM brand_revisions WHERE brand_id = ?1 AND revision_id = brand_id || '_rev_' || revision ORDER BY revision DESC LIMIT 1").bind(brandId).first<{ revision_id: string }>()
     : await env.FACTORY.prepare("SELECT revision_id FROM brand_revisions WHERE revision_id = ?1 AND brand_id = ?2").bind(body.revision_id ?? `${brandId}_rev_1`, brandId).first<{ revision_id: string }>();
   if (!revision) return json(422, { error: "revision_missing" });
   const installId = `ins_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
@@ -279,7 +279,7 @@ export async function startInstall(request: Request, env: Env, ctx: AdminRequest
     (install_id,brand_id,kind,status,from_revision_id,to_revision_id,started_by,started_role,started_at)
     SELECT ?1,?2,'install','queued',?3,?4,?5,?6,?7
     WHERE EXISTS (SELECT 1 FROM brands b WHERE b.brand_id = ?2 AND b.status IN ('draft','failed')
-      AND (b.current_revision_id IS NOT NULL OR ?4 = (SELECT r.revision_id FROM brand_revisions r WHERE r.brand_id = ?2 ORDER BY r.revision DESC LIMIT 1)))
+      AND (b.current_revision_id IS NOT NULL OR ${notReplacedSql("?2", "?4")}))
     AND NOT EXISTS (
       SELECT 1 FROM installs
       WHERE brand_id = ?2 AND kind IN ('install','rollback','upgrade') AND status IN ('queued','running')

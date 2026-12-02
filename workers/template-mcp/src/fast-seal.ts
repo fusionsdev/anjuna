@@ -98,6 +98,7 @@ export async function fastSealZip(env: Pick<Env, "FACTORY" | "ARTIFACTS">, input
     // Another request sealed the same bytes first: use its version.
     const raced = await storedBySha(env, sha256);
     if (raced?.status === "sealed" && raced.seal_mode === "fast") return answer("reused", { template_version_id: raced.template_version_id, warnings });
+    if (raced) return answer(raced.status === "sealed" ? "already_reviewed" : "awaiting_approval");
     throw error;
   }
   return answer("sealed", { template_version_id, warnings });

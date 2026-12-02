@@ -183,6 +183,37 @@ describe("replacement races", () => {
     return { name, ...first };
   };
 
+  it("does not replace the ZIP of a brand that was live before a rollback", async () => {
+    const name = domain();
+    const first = await started({ domain: name });
+    await finish(first.brand_id, first.install_id, "live");
+    await env.FACTORY.prepare("UPDATE brands SET status = 'failed', current_revision_id = NULL WHERE brand_id = ?1").bind(first.brand_id).run();
+    expect((await submit({ domain: name })).status).toBe(409);
+    expect(sealCalls).toHaveLength(1);
+  });
+
+  it("accepts a new ZIP after the automatic rollback of a failed smoke test", async () => {
+    const { name, brand_id, install_id } = await failedBrand();
+    await env.FACTORY.prepare("UPDATE installs SET status = 'rolled_back' WHERE install_id = ?1").bind(install_id).run();
+    sealAnswer = sealed("sealed", { template_version_id: FAST2 });
+    expect((await started({ domain: name })).brand_id).toBe(brand_id);
+  });
+
+  it("keeps a name edited during the seal", async () => {
+    const { name, brand_id } = await failedBrand();
+    sealAnswer = sealed("sealed", { template_version_id: FAST2 });
+    const racing = testEnv();
+    racing.TEMPLATE_MCP = { fetch: async () => {
+      await env.FACTORY.prepare("UPDATE brands SET name = 'Edited Name' WHERE brand_id = ?1").bind(brand_id).run();
+      return sealAnswer();
+    } } as unknown as Fetcher;
+    const body = new FormData();
+    for (const [key, value] of Object.entries({ domain: name, name: "Late Name", keyword_default: "Loan Options" })) body.set(key, value);
+    body.set("file", new Blob(["zip"]), "dist.zip");
+    expect((await call("/api/brands/fast-install", { cookie: owner, method: "POST", body, env: racing })).status).toBe(409);
+    expect((await brandOf(name))!.name).toBe("Edited Name");
+  });
+
   it("refuses to install a superseded revision by id", async () => {
     const { name, brand_id } = await failedBrand();
     sealAnswer = sealed("sealed", { template_version_id: FAST2 });

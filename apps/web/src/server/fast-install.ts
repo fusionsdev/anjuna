@@ -21,7 +21,8 @@ const Fields = FastInstallFields.extend({ domain: DraftDomain });
 
 interface ExistingBrand {
   brand_id: string; name: string; keyword_default: string | null; status: string; current_revision_id: string | null;
-  revision_id: string; revision: number; config_json: string; form_artifact_id: string; template_version_id: string; seal_mode: string; active: number;
+  revision_id: string; revision: number; config_json: string; form_artifact_id: string; template_version_id: string; seal_mode: string; /** An install runs, or one succeeded before ('rolled_back' is a failed install after its compensation): a brand that was live keeps its ZIP even after a rollback. */
+  active: number;
 }
 
 /** A never-live Fast Mode brand whose ZIP may be replaced; any other brand on the domain is a conflict. */
@@ -33,7 +34,7 @@ async function existingBrand(env: Env, domain: string): Promise<{ brand_id: stri
   if (!brand) return null;
   const row = await env.FACTORY.prepare(`SELECT b.brand_id, b.name, b.keyword_default, b.status, b.current_revision_id,
       r.revision_id, r.revision, r.config_json, r.form_artifact_id, r.template_version_id, v.seal_mode,
-      EXISTS(SELECT 1 FROM installs i WHERE i.brand_id = b.brand_id AND i.status IN ('queued','running')) AS active
+      EXISTS(SELECT 1 FROM installs i WHERE i.brand_id = b.brand_id AND (i.status IN ('queued','running') OR (i.kind = 'install' AND i.status = 'ready'))) AS active
     FROM brands b JOIN brand_revisions r ON r.brand_id = b.brand_id JOIN template_versions v ON v.template_version_id = r.template_version_id
     WHERE b.brand_id = ?1 ORDER BY r.revision DESC LIMIT 1`).bind(brand.brand_id).first<ExistingBrand>();
   return { brand_id: brand.brand_id, replace: row && replaceable(row) ? row : null };
@@ -64,17 +65,19 @@ async function addReplacement(env: Env, ctx: AdminRequestContext, brand: Existin
   const revision = brand.revision + 1;
   const revisionId = `${brand.brand_id}_rev_${revision}`;
   const now = new Date().toISOString();
-  const gate = `EXISTS (SELECT 1 FROM brands b WHERE b.brand_id = ?1 AND b.status IN ('draft','failed') AND b.current_revision_id IS NULL)
+  const gate = `EXISTS (SELECT 1 FROM brands b WHERE b.brand_id = ?1 AND b.status IN ('draft','failed') AND b.current_revision_id IS NULL AND b.name = ?5 AND b.keyword_default IS ?6)
     AND (SELECT r.revision_id FROM brand_revisions r WHERE r.brand_id = ?1 ORDER BY r.revision DESC LIMIT 1) = ?2
     AND EXISTS (SELECT 1 FROM brand_revisions r WHERE r.revision_id = ?2 AND r.config_json = ?3 AND r.template_version_id = ?4)
-    AND NOT EXISTS (SELECT 1 FROM installs WHERE brand_id = ?1 AND status IN ('queued','running'))`;
-  const gateArgs = [brand.brand_id, brand.revision_id, brand.config_json, brand.template_version_id] as const;
+    AND NOT EXISTS (SELECT 1 FROM installs WHERE brand_id = ?1 AND (status IN ('queued','running') OR (kind = 'install' AND status = 'ready')))`;
+  const gateArgs = [brand.brand_id, brand.revision_id, brand.config_json, brand.template_version_id, brand.name, brand.keyword_default] as const;
+  // The insert claims; the brand and audit statements run only when the statement before them changed a row.
   const [claim] = await env.FACTORY.batch([
-    env.FACTORY.prepare(`UPDATE brands SET name = ?5, keyword_default = ?6, updated_at = ?7 WHERE brand_id = ?1 AND ${gate}`).bind(...gateArgs, fields.name, fields.keyword_default, now),
-    env.FACTORY.prepare(`INSERT INTO audit_log (actor_id,actor_role,action,entity_type,entity_id,after_json,created_at)
-      SELECT ?5,?6,'brand.fast_replace','brand',?1,?7,?8 WHERE ${gate}`).bind(...gateArgs, ctx.actor_id, ctx.actor_role, JSON.stringify({ revision_id: revisionId, template_version_id: versionId }), now),
     env.FACTORY.prepare(`INSERT INTO brand_revisions (revision_id,brand_id,revision,template_version_id,form_artifact_id,config_json,created_by,created_at)
-      SELECT ?5,?1,?6,?7,?8,?9,?10,?11 WHERE ${gate}`).bind(...gateArgs, revisionId, revision, versionId, brand.form_artifact_id, config, ctx.actor_id, now),
+      SELECT ?7,?1,?8,?9,?10,?11,?12,?13 WHERE ${gate}`).bind(...gateArgs, revisionId, revision, versionId, brand.form_artifact_id, config, ctx.actor_id, now),
+    env.FACTORY.prepare(`UPDATE brands SET name = ?2, keyword_default = ?3, updated_at = ?4 WHERE brand_id = ?1 AND changes() = 1`)
+      .bind(brand.brand_id, fields.name, fields.keyword_default, now),
+    env.FACTORY.prepare(`INSERT INTO audit_log (actor_id,actor_role,action,entity_type,entity_id,after_json,created_at)
+      SELECT ?1,?2,'brand.fast_replace','brand',?3,?4,?5 WHERE changes() = 1`).bind(ctx.actor_id, ctx.actor_role, brand.brand_id, JSON.stringify({ revision_id: revisionId, template_version_id: versionId }), now),
   ]);
   return claim!.meta.changes === 1 ? revisionId : null;
 }
