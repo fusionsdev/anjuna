@@ -1,6 +1,6 @@
 # Fast Mode install: design
 
-Date: 2026-12-03. Status: builder check done, waiting for owner approval. Base: origin/main `7d91e4b`.
+Date: 2026-12-03. Status: approved by the owner on 2026-12-03 ("ทำเลย"), with Codex as reviewer. Base: origin/main `7d91e4b`.
 
 ## Intent
 
