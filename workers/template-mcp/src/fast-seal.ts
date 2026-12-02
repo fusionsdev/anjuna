@@ -72,15 +72,16 @@ export async function fastSealZip(env: Pick<Env, "FACTORY" | "ARTIFACTS">, input
   if (existing) return answer("reused", { template_version_id: existing.template_version_id, warnings });
 
   const now = new Date().toISOString();
-  // The id comes from the bytes, so it cannot meet a template id that staff chose and each ZIP is version 1 of its own template.
-  const template_id = `fast-${sha256.slice(0, 20)}`;
+  // A random id cannot meet a template id that staff chose. Each ZIP is version 1 of its own template; sha256 is UNIQUE.
+  const id = crypto.randomUUID().replaceAll("-", "");
+  const template_id = `fast-${id}`;
   const template_version_id = `tv_${template_id}_v1`;
-  const r2_key = `templates/${template_id}/${sha256}.zip`;
+  const r2_key = `templates/fast/${sha256}.zip`;
   await env.ARTIFACTS.put(r2_key, zip, { httpMetadata: { contentType: "application/zip" } });
   try {
     await env.FACTORY.batch([
       env.FACTORY.prepare("INSERT INTO templates (template_id, name, framework, created_by, created_at, archived_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)")
-        .bind(template_id, `Fast: ${input.domain} ${sha256.slice(0, 8)}`, detectFramework(files), input.sealed_by, now),
+        .bind(template_id, `Fast: ${input.domain} ${id.slice(0, 8)}`, detectFramework(files), input.sealed_by, now),
       env.FACTORY.prepare(`INSERT INTO template_versions
           (template_version_id, template_id, version, sha256, r2_key, status, sealed_by, sealed_at, seal_mode, created_by, created_at,
            text_defaults_json, submitted_by_key_id, submitted_by_label, theme_vars_json)

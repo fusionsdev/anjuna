@@ -175,6 +175,42 @@ describe("POST /api/brands/fast-install", () => {
   });
 });
 
+describe("replacement races", () => {
+  const failedBrand = async () => {
+    const name = domain();
+    const first = await started({ domain: name });
+    await finish(first.brand_id, first.install_id, "failed");
+    return { name, ...first };
+  };
+
+  it("refuses to install a superseded revision by id", async () => {
+    const { name, brand_id } = await failedBrand();
+    sealAnswer = sealed("sealed", { template_version_id: FAST2 });
+    const second = await started({ domain: name });
+    await finish(brand_id, second.install_id, "failed");
+    const install = (revision_id?: string) => call(`/api/brands/${brand_id}/install`, { cookie: owner, method: "POST", body: revision_id ? { revision_id } : {}, env: testEnv() });
+    expect((await install(`${brand_id}_rev_1`)).status).toBe(409);
+    expect((await install()).status).toBe(201);
+    expect(dispatched.at(-1)).toMatchObject({ revision_id: `${brand_id}_rev_2` });
+  });
+
+  it("leaves a draft alone that moved to a reviewed template during the seal", async () => {
+    const { name, brand_id } = await failedBrand();
+    const answer = sealed("sealed", { template_version_id: FAST2 });
+    const body = new FormData();
+    for (const [key, value] of Object.entries({ domain: name, name: "Late Name", keyword_default: "Loan Options" })) body.set(key, value);
+    body.set("file", new Blob(["zip"]), "dist.zip");
+    const racing = testEnv();
+    racing.TEMPLATE_MCP = { fetch: async () => {
+      await env.FACTORY.prepare("UPDATE brand_revisions SET template_version_id = 'tv-rev' WHERE brand_id = ?1").bind(brand_id).run();
+      return answer();
+    } } as unknown as Fetcher;
+    expect((await call("/api/brands/fast-install", { cookie: owner, method: "POST", body, env: racing })).status).toBe(409);
+    expect((await brandOf(name))!.name).toBe("Fast Brand");
+    expect((await env.FACTORY.prepare("SELECT COUNT(*) AS n FROM brand_revisions WHERE brand_id = ?1").bind(brand_id).first<{ n: number }>())!.n).toBe(1);
+  });
+});
+
 describe("fast versions stay inside Fast Mode", () => {
   const refused = async (response: Response) => expect([response.status, (await response.json() as { error: string }).error]).toEqual([422, "template_fast_only"]);
   const send = (path: string, body: unknown, method = "POST") => call(path, { cookie: owner, method, body, env: testEnv() });

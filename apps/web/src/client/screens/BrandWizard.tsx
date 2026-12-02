@@ -157,7 +157,8 @@ export function BrandWizard({ me, brandId, initialStep, onClose, onGenerated }: 
       return;
     }
     const saved = await api.updateDraft(draft!.brand.brand_id, body);
-    setDraft({ brand: saved.brand, revision: saved.revision, ...(saved.profile ? { profile: saved.profile } : {}) });
+    // seal_mode names the version the draft opened on; the steps compare it with the selected template.
+    setDraft((current) => ({ brand: saved.brand, revision: saved.revision, ...(saved.profile ? { profile: saved.profile } : {}), ...(current?.seal_mode ? { seal_mode: current.seal_mode } : {}) }));
     setForm((previous) => ({ ...previous, keyword: saved.brand.keyword_default ?? previous.keyword }));
   }
 

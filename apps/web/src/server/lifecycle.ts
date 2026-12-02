@@ -180,7 +180,8 @@ export async function createDraft(request: Request, env: Env, ctx: AdminRequestC
 // changed, since the read is left untouched. ?1 brand, ?2 revision, ?3 its template version, ?4 its config_json as read.
 const DRAFT_EDIT_GATE = `EXISTS (
     SELECT 1 FROM brands b JOIN brand_revisions r ON r.brand_id = b.brand_id
-    WHERE b.brand_id = ?1 AND b.status IN ('draft','failed') AND r.revision_id = ?2 AND r.template_version_id = ?3 AND r.config_json = ?4)
+    WHERE b.brand_id = ?1 AND b.status IN ('draft','failed') AND r.revision_id = ?2 AND r.template_version_id = ?3 AND r.config_json = ?4
+      AND r.revision = (SELECT MAX(l.revision) FROM brand_revisions l WHERE l.brand_id = ?1))
   AND NOT EXISTS (SELECT 1 FROM installs WHERE brand_id = ?1 AND kind IN ('install','rollback','upgrade') AND status IN ('queued','running'))`;
 const PROFILE_GROUPS = ["contact", "disclosures", "copy", "ads", "theme"] as const;
 
@@ -277,7 +278,8 @@ export async function startInstall(request: Request, env: Env, ctx: AdminRequest
   const claim = await env.FACTORY.prepare(`INSERT INTO installs
     (install_id,brand_id,kind,status,from_revision_id,to_revision_id,started_by,started_role,started_at)
     SELECT ?1,?2,'install','queued',?3,?4,?5,?6,?7
-    WHERE EXISTS (SELECT 1 FROM brands WHERE brand_id = ?2 AND status IN ('draft','failed'))
+    WHERE EXISTS (SELECT 1 FROM brands b WHERE b.brand_id = ?2 AND b.status IN ('draft','failed')
+      AND (b.current_revision_id IS NOT NULL OR ?4 = (SELECT r.revision_id FROM brand_revisions r WHERE r.brand_id = ?2 ORDER BY r.revision DESC LIMIT 1)))
     AND NOT EXISTS (
       SELECT 1 FROM installs
       WHERE brand_id = ?2 AND kind IN ('install','rollback','upgrade') AND status IN ('queued','running')

@@ -83,7 +83,7 @@ Skipped: screenshots, `similarity_check` and its fingerprint row. Without the ro
 ## Data
 
 - Factory migration `0016_fast_seal.sql`: `template_versions.seal_mode TEXT NOT NULL DEFAULT 'reviewed' CHECK (seal_mode IN ('reviewed','fast'))`. The number changes if another branch takes 0016 first.
-- `template_id` is `fast-` plus 20 hex characters of the ZIP SHA-256, so it cannot collide with a template staff named. Each ZIP is version 1 of its own template. Name: `Fast: <domain> <8 hex>`.
+- `template_id` is `fast-` plus a random UUID, so it cannot collide with a template staff named. Each ZIP is version 1 of its own template. Name: `Fast: <domain> <8 hex>`.
 - No Core schema change. Registration is the existing `provision_runtime` step.
 
 `archived_at` hides the template from the picker today (`GET /api/templates` filters it). No unarchive route exists on `7d91e4b`; one added later must refuse a template with a fast version. The server guard below covers routes that ignore `archived_at`.

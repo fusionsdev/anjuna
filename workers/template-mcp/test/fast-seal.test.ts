@@ -23,12 +23,12 @@ const seal = async (zip: Uint8Array, fields: Record<string, string> = {}) => {
   return FastSealResult.parse(await response.json());
 };
 const count = async (table: string) => (await env.FACTORY.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
-const r2Count = async () => (await env.ARTIFACTS.list({ prefix: "templates/fast-" })).objects.length;
+const r2Count = async () => (await env.ARTIFACTS.list({ prefix: "templates/fast/" })).objects.length;
 
 beforeAll(setupDb);
 beforeEach(async () => {
   await resetDb();
-  for (const object of (await env.ARTIFACTS.list({ prefix: "templates/fast-" })).objects) await env.ARTIFACTS.delete(object.key);
+  for (const object of (await env.ARTIFACTS.list({ prefix: "templates/fast/" })).objects) await env.ARTIFACTS.delete(object.key);
   vi.mocked(takeScreenshot).mockReset();
 });
 

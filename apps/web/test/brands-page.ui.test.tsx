@@ -125,15 +125,24 @@ const sortSelect = () => screen.getByLabelText(/เรียงลำดับ/)
 const funnelPaths = () => requests.filter((r) => r.path.startsWith("/api/funnel?")).map((r) => r.path);
 
 describe("brands table for the Owner", () => {
-  it("shows Fast Mode to an owner only, and the Fast pill on a Fast Mode brand", async () => {
-    routes.set("GET /api/lifecycle/brands", () => json({ brands: lifecycleRows.map((row) => (row.brand_id === "brand-al" ? { ...row, seal_mode: "fast" } : row)) }));
-    const view = render(<BrandLifecycle me={owner} routeBrandId="brand-al" />);
-    expect(await screen.findByText("Fast")).toBeTruthy();
+  it("shows Fast Mode to an owner and opens its dialog", async () => {
+    render(<BrandLifecycle me={owner} />);
+    await waitFor(() => expect(names()).toHaveLength(4));
     fireEvent.click(screen.getByRole("button", { name: "Fast Mode" }));
     expect(screen.getByRole("dialog", { name: "Fast Mode" })).toBeTruthy();
-    view.unmount();
+  });
+
+  it("marks a Fast Mode brand in its detail", async () => {
+    routes.set("GET /api/lifecycle/brands", () => json({ brands: lifecycleRows.map((row) => (row.brand_id === "brand-al" ? { ...row, seal_mode: "fast" } : row)) }));
+    render(<BrandLifecycle me={owner} />);
+    await waitFor(() => expect(names()).toHaveLength(4));
+    fireEvent.click(screen.getByText("alpha.test", { selector: ".brand-table b" }));
+    expect(await screen.findByText("Fast")).toBeTruthy();
+  });
+
+  it("hides Fast Mode from an employee", async () => {
     render(<BrandLifecycle me={employee} />);
-    await waitFor(() => expect(names().length).toBe(4));
+    await waitFor(() => expect(names()).toHaveLength(4));
     expect(screen.queryByRole("button", { name: "Fast Mode" })).toBeNull();
   });
 
