@@ -302,7 +302,7 @@ describe("Templates screen", () => {
     fireEvent.click(await screen.findByText("Bolt Harbor"));
     fireEvent.click(await screen.findByRole("button", { name: "อนุมัติ (Approve)" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "อนุมัติ (Approve)" }));
-    expect(await screen.findByText("อนุมัติแล้ว (Approved)")).toBeTruthy();
+    expect(await screen.findByText("อนุมัติแล้ว")).toBeTruthy();
     expect(requests.some((r) => r.method === "POST" && r.path === "/api/templates/tv-bolt-1/approve")).toBe(true);
   });
 
@@ -312,13 +312,13 @@ describe("Templates screen", () => {
     render(<TemplatesScreen me={owner} />);
     fireEvent.click(await screen.findByRole("button", { name: "อนุมัติ Bolt Harbor v1" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("อนุมัติเทมเพลต (Approve template)?")).toBeTruthy();
+    expect(within(dialog).getByText("อนุมัติเทมเพลตนี้?")).toBeTruthy();
     expect(dialog.textContent).toContain("Bolt Harbor");
     expect(dialog.textContent).toContain("v1");
     expect(approveRequests()).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole("button", { name: "อนุมัติ (Approve)" }));
     await waitFor(() => expect(approveRequests()).toHaveLength(1));
-    expect(await screen.findByText("อนุมัติแล้ว (Approved)")).toBeTruthy();
+    expect(await screen.findByText("อนุมัติแล้ว")).toBeTruthy();
   });
 
   it("cancelling the Approve confirm sends no request", async () => {
@@ -328,7 +328,7 @@ describe("Templates screen", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /ยกเลิก|Cancel/ }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(approveRequests()).toHaveLength(0);
-    expect(screen.queryByText("อนุมัติแล้ว (Approved)")).toBeNull();
+    expect(screen.queryByText("อนุมัติแล้ว")).toBeNull();
   });
 
   it("the detail Approve button also confirms", async () => {
@@ -362,7 +362,7 @@ describe("Templates screen", () => {
     fireEvent.change(primary, { target: { value: "--brand, --hero" } });
     fireEvent.click(screen.getByRole("button", { name: "อนุมัติ (Approve)" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "อนุมัติ (Approve)" }));
-    expect(await screen.findByText("อนุมัติแล้ว (Approved)")).toBeTruthy();
+    expect(await screen.findByText("อนุมัติแล้ว")).toBeTruthy();
     const post = requests.find((r) => r.method === "POST" && r.path === "/api/templates/tv-bolt-1/approve");
     expect(post?.body).toEqual({ theme_vars: { primary: ["--brand", "--hero"], primary_dark: ["--brand-dark"], secondary: [] } });
   });

@@ -70,6 +70,8 @@ export function stepsFromChecklist(result: { checklist: Array<{ item: ChecklistI
 /** GET /api/brands/checklists, keyed by brand id. */
 export interface BrandChecklists {
   brands: Record<string, BrandChecklistEntry>;
+  /** Each draft whose latest revision uses a version awaiting approval. Read only by งานรอทำ (taskChecklists). An older server sends none. */
+  drafts?: Record<string, { template_approved: false; template_waiting_id: string }>;
 }
 
 /** GET /api/nav/counts: what the sidebar badges show. */

@@ -41,8 +41,11 @@ const template = (id: string, status: string, archived = false) => ({
 const templates = [template("t-await-1", "awaiting_approval"), template("t-await-2", "awaiting_approval"), template("t-ok", "approved"), template("t-check", "checking")];
 const archived = [template("t-await-archived", "awaiting_approval", true)];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+// The batch checklist the stub answers. A test may replace it before render.
+let checklistReply: typeof checklists = checklists;
 
 beforeEach(() => {
+  checklistReply = checklists;
   window.history.replaceState(null, "", "/");
   vi.spyOn(api, "me").mockResolvedValue(owner);
   vi.spyOn(api, "navCounts").mockRejectedValue(new Error("not under test"));
@@ -51,7 +54,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     if (input === "/api/lifecycle/brands") return json({ brands: rows });
     if (input === "/api/brands") return json({ brands: rows.filter((r) => r.status !== "draft").map((r) => runtime(r.brand_id)), generated_at: "2026-11-13T00:00:00Z" });
-    if (input === "/api/brands/checklists") return json(checklists);
+    if (input === "/api/brands/checklists") return json(checklistReply);
     if (input === "/api/templates") return json({ templates, categories: [] });
     if (input === "/api/templates?include_archived=1") return json({ templates: [...templates, ...archived], categories: [] });
     if (input === "/api/upgrade-all/latest") return json({ upgrade: null });
@@ -76,8 +79,8 @@ const cardCount = (title: string) => {
   return Number(number(row.querySelector(".task-act a")?.textContent) ?? number(row.querySelector(".task-where")?.textContent));
 };
 const openCard = (title: string) => fireEvent.click(taskRow(title)!.querySelector(".task-act a")!);
-/** One row per template awaiting approval. */
-const templateRows = () => [...document.querySelectorAll<HTMLElement>(".task-row")].filter((row) => row.querySelector(".task-where")?.textContent?.startsWith("เทมเพลต "));
+/** One row per template version a brand waits on. */
+const templateRows = () => [...document.querySelectorAll<HTMLElement>(".task-row")].filter((row) => row.querySelector(".task-title")?.textContent?.startsWith("รอเทมเพลตอนุมัติ"));
 const brandRows = () => [...document.querySelectorAll<HTMLElement>("table.brand-table tbody tr[data-brand-id]")];
 const chipCount = (label: string) => Number(within(screen.getByRole("group", { name: "ตัวกรองแบรนด์" })).getByRole("button", { name: new RegExp(`^${label}`) }).querySelector(".brand-chip-count")!.textContent);
 
@@ -97,14 +100,23 @@ describe("Home to-do counts equal the rows of the page each card opens", () => {
     expect(within(screen.getByRole("group", { name: "ตัวกรองแบรนด์" })).getByRole("button", { name: new RegExp(`^${chipLabel}`) }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("the templates card count equals the rows of /templates?status=awaiting_approval, archived versions left out of both", async () => {
+  it("lists a template only while a brand in scope waits on it, archived versions left out, and opens that version (FUS-394)", async () => {
+    // live-dr and live-ok wait on t-await-1 (one row), live-ts on the archived version, hidden-1 (outside the ticks) on t-await-2.
+    const waiting = (id: string) => ({ template_approved: false, template_waiting_id: id });
+    const b = checklists.brands;
+    checklistReply = { brands: { ...b,
+      "live-dr": { ...b["live-dr"], ...waiting("t-await-1") }, "live-ok": { ...b["live-ok"], ...waiting("t-await-1") },
+      "live-ts": { ...b["live-ts"], ...waiting("t-await-archived") }, "hidden-1": { ...b["hidden-1"], ...waiting("t-await-2") },
+    } } as unknown as typeof checklists;
     render(<App />);
-    await waitFor(() => expect(templateRows()).toHaveLength(2));
+    await waitFor(() => expect(templateRows()).toHaveLength(1));
+    expect(templateRows()[0]!.querySelector(".task-where")!.textContent).toBe("live-dr.test และอีก 1 แบรนด์");
     fireEvent.click(templateRows()[0]!.querySelector(".task-act a")!);
-    expect(window.location.pathname + window.location.search).toBe("/templates?status=awaiting_approval");
+    expect(window.location.pathname + window.location.search).toBe("/templates/t-await-1");
+    // The awaiting versions no brand waits on still list under the รออนุมัติ chip of /templates.
+    fireEvent.click(await screen.findByRole("button", { name: /^รออนุมัติ/ }));
     const list = await screen.findByRole("region", { name: "รายการเทมเพลต" });
     await waitFor(() => expect(list.querySelectorAll("tbody tr")).toHaveLength(2));
-    expect(screen.getByRole("button", { name: /^รออนุมัติ/ }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("keeps the chip across a row selection and Back, and a chip click rewrites the URL in place", async () => {

@@ -30,6 +30,8 @@
 .tpl-chip { display: inline-flex; align-items: center; gap: 8px; min-height: var(--control-h); padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: var(--text-body); }
 .tpl-chip[aria-pressed="true"] { background: var(--brand-tint); border-color: var(--brand-tint); color: var(--brand-ink); font-weight: 500; }
 .tpl-chip-count { font-family: var(--mono); font-size: 13px; }
+/* Approve every passing version: shown above the table under the รออนุมัติ chip, owner only. */
+.tpl-approve-all { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
 /* Table card and bulk bar. */
 .tpl-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-card); overflow: hidden; }

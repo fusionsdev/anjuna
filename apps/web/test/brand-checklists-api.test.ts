@@ -39,7 +39,7 @@ const attest = (brandId: string, item: string) => env.FACTORY.prepare(
 ).bind(brandId, item, JSON.stringify({ brand_id: brandId, item, actor_id: "owner", verified_at: "2026-10-20T00:00:00.000Z" })).run();
 
 type Entry = { checklist: Array<Record<string, unknown>>; template_approved: boolean; template_waiting_id: string | null; unknown?: boolean };
-type Batch = { brands: Record<string, Entry> };
+type Batch = { brands: Record<string, Entry>; drafts: Record<string, { template_approved: false; template_waiting_id: string }> };
 const batch = async (cookie: string, testEnv = coreDown) => {
   const response = await call("/api/brands/checklists", { cookie, env: testEnv });
   expect(response.status).toBe(200);
@@ -79,6 +79,22 @@ describe("GET /api/brands/checklists", () => {
     const entry = (await batch(owner)).brands[waiting]!;
     expect(entry.template_approved).toBe(false);
     expect(entry.template_waiting_id).toBe("tv-cert");
+  });
+
+  it("lists under drafts, and never under brands, a draft whose latest revision uses a version awaiting approval", async () => {
+    const waiting = await draft("batch-draft-waiting.example");
+    const sealedDraft = await draft("batch-draft-sealed.example");
+    // The draft's latest revision moves to certified tv-cert; the other draft stays on sealed tv-1.
+    await env.FACTORY.prepare("UPDATE brand_revisions SET template_version_id='tv-cert' WHERE brand_id=?1").bind(waiting).run();
+    const body = await batch(owner);
+    expect(body.drafts).toEqual({ [waiting]: { template_approved: false, template_waiting_id: "tv-cert" } });
+    expect(body.brands[waiting]).toBeUndefined();
+    expect(body.brands[sealedDraft]).toBeUndefined();
+    // Once live, the brand leaves drafts and its entry under brands carries the wait.
+    await goLive(waiting);
+    const live = await batch(owner);
+    expect(live.drafts).toEqual({});
+    expect(live.brands[waiting]!.template_waiting_id).toBe("tv-cert");
   });
 
   it("marks a brand on sealed v1 while v2 of the same template is certified and waiting", async () => {
@@ -174,10 +190,10 @@ describe("GET /api/brands/checklists", () => {
     const before = await measure();
     for (let i = 0; i < 5; i++) await goLive(await draft(`batch-count-${i}.example`, "tv-3"));
     const after = await measure();
-    // One batch of three statements. No statement per brand: a new live brand adds none.
+    // One batch of four statements (the fourth reads the waiting drafts). No statement per brand: a new live brand adds none.
     expect(after).toEqual(before);
     expect(after.batch).toBe(1);
-    expect(after.prepare).toBeLessThanOrEqual(3);
+    expect(after.prepare).toBeLessThanOrEqual(4);
   });
 
   it("sends an employee no money field", async () => {
@@ -192,9 +208,9 @@ describe("GET /api/brands/checklists", () => {
   });
 
   it("answers an empty map when no brand is live", async () => {
-    // D1 keeps the brands of the earlier cases, so park them first.
+    // D1 keeps the brands of the earlier cases, so park them first. Parked brands on a waiting version land under drafts.
     await env.FACTORY.prepare("UPDATE brands SET status='draft'").run();
-    expect(await batch(owner)).toEqual({ brands: {} });
+    expect((await batch(owner)).brands).toEqual({});
   });
 });
 
