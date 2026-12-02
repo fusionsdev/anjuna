@@ -1,12 +1,12 @@
 # Fast Mode install: design
 
-Date: 2026-12-03. Status: draft, waiting for owner approval. Base: origin/main `7d91e4b`.
+Date: 2026-12-03. Status: builder check done, waiting for owner approval. Base: origin/main `7d91e4b`.
 
 ## Intent
 
 The owner uploads a finished landing ZIP, enters a domain, a brand name and a keyword, and presses one button. The system installs the lead form on that site and registers the site in Core. It skips template approval and the parts of the wizard that edit the landing page.
 
-Why (assumed, the owner has not stated it): the approval queue and the five wizard steps delay a site whose landing page is already finished. Draft fusionsdev/anjuna#223 reports 43 template approvals in a queue of 48 rows.
+Why (assumed, the owner has not stated it): the approval queue and the five wizard steps delay a site whose landing page is already finished. Open PR fusionsdev/anjuna#223 reports 43 template approvals in a queue of 48 rows.
 
 ## What the owner decided
 
@@ -69,16 +69,16 @@ Contact      (optional) phone, address, email
 [ Install ]
 ```
 
-1. `POST /api/brands/fast-install` (multipart) checks the role, the fields with the contracts `createDraft` uses, and that no brand holds the domain.
+1. `POST /api/brands/fast-install` (multipart) checks the role, the fields with the contracts `createDraft` uses, and that no brand holds the domain, except a never-live Fast Mode brand (see Replacing a ZIP).
 2. It runs the existing zone check. A missing zone or a blocking DNS record stops here, before anything is written.
 3. It sends the ZIP to the template MCP binding, new path `/fast-seal-zip` on `TemplateImportService`. The submitter id comes from the session.
-4. Template MCP runs archive limits and `checkTemplate`. A blocking rule returns `rejected` with rule, file, message and fix. Nothing is stored.
+4. Template MCP runs, on every submit and before any lookup of earlier bytes, archive limits and `checkTemplate`. A blocking rule returns `rejected` with rule, file, message and fix. Nothing is stored.
 5. Warnings without `confirm_warnings` return `needs_confirmation` with the list. Nothing is stored. The screen shows the list and a second button that sends the same file with `confirm_warnings`.
 6. Otherwise it stores the ZIP in R2, then one D1 batch writes the template, the version (`sealed`, `seal_mode = 'fast'`), the lint certification and the audit row `template.fast_seal`. The template is written with `archived_at` set.
 7. The web Worker calls `createDraft` with the new version, then starts the install through the same `startInstall` that Generate uses.
 8. The response is the brand id and install id. The screen shows the existing `InstallProgress` component.
 
-Skipped: screenshots, `similarity_check` and its fingerprint row. Detection of text defaults and theme colors still runs, because install uses both.
+Skipped: screenshots, `similarity_check` and its fingerprint row. Without the row, later normal templates are not compared with Fast Mode sites either. The reason: a stored fingerprint would block approval when the owner later imports a lightly edited copy of the same site. Detection of text defaults and theme colors still runs, because install uses both.
 
 ## Data
 
@@ -86,7 +86,7 @@ Skipped: screenshots, `similarity_check` and its fingerprint row. Detection of t
 - `template_id` is `fast-` plus the domain with dots as dashes, cut to 63 characters. If that id exists, the next version number is used. Template name is `Fast: <domain>`.
 - No Core schema change. Registration is the existing `provision_runtime` step.
 
-`archived_at` hides the template from the picker today (`GET /api/templates` filters it). Unarchive must refuse a template whose versions include a fast seal, so it cannot enter the picker.
+`archived_at` hides the template from the picker today (`GET /api/templates` filters it). No unarchive route exists on `7d91e4b`; one added later must refuse a template with a fast version. The server guard below covers routes that ignore `archived_at`.
 
 ## Contact
 
@@ -94,12 +94,21 @@ Skipped: screenshots, `similarity_check` and its fingerprint row. Detection of t
 
 An empty contact keeps the text inside the ZIP. The screen says so next to the contact fields, because a sample phone number in the ZIP goes live.
 
+## Brand and version guard
+
+A fast version belongs to brands installed through Fast Mode. One shared server check refuses a `fast` version (422 `template_fast_only`) in `createDraft`, `updateDraft`, `redeploy`, `wizardRedeploy` and Duplicate, unless the brand's own current or latest revision already uses that version. `upgrade-all` refuses a fast version as its target. The fast-install route passes an internal argument that no request body can set. Rollback is untouched.
+
+## Replacing a ZIP
+
+A bad ZIP on a first install would otherwise lock the domain, because retry reuses the same bytes. A Fast Mode submit is accepted for a domain whose brand is `draft` or `failed`, has `current_revision_id` NULL, has no active operation, and whose latest revision uses a fast version. It goes through the `updateDraft` edit path with the new version, name, keyword and contact, then starts a new install. Every other existing brand answers 409.
+
 ## Errors and repeats
 
 | Case | Result |
 |---|---|
-| Domain already has a brand | 409 with the brand id; the screen links to it. A failed install is retried from the brand with the existing retry. |
-| Same ZIP bytes, already sealed (either mode) | The existing version is reused; nothing is imported. |
+| Domain already has a brand | 409 with the brand id; the screen links to it. Exception: Replacing a ZIP. A transient failure uses the existing retry. |
+| Same ZIP bytes, sealed `fast` | Blocking lint and the warning confirmation run again for the new domain, then the version is reused. A ZIP that names another brand is blocked by the `brand` rule. |
+| Same ZIP bytes, sealed `reviewed` | 409: the template is already approved, use the wizard. Reviewed templates keep the contact requirement. |
 | Same ZIP bytes, not sealed | 409: the ZIP is already in the Templates screen. The fast path does not seal another submit's version. |
 | Crash after seal, before the draft | Sending the form again reuses the sealed version by SHA-256. |
 | `createDraft` ok, install dispatch fails | The draft stays; the response carries the brand id and the dispatch error. |
@@ -114,8 +123,8 @@ An empty contact keeps the text inside the ZIP. The screen says so next to the c
 
 ## Tests
 
-- Template MCP: each blocking rule stores nothing; warnings need confirmation; the fast seal row is sealed, archived, audited and immutable; no fingerprint row; duplicate bytes for sealed and unsealed versions.
-- Web: employee gets 403; a zone failure calls neither template MCP nor D1; happy path returns an install id; 409 for a used domain; contact skipped only for `fast`; unarchive refused.
+- Template MCP: each blocking rule stores nothing; warnings need confirmation; the fast seal row is sealed, archived, audited and immutable; no fingerprint row; duplicate bytes for fast, reviewed and unsealed versions; a reused ZIP is linted again for the second domain.
+- Web: employee gets 403; a zone failure calls neither template MCP nor D1; happy path returns an install id; 409 for a used domain; contact skipped only for `fast`; the guard refuses a fast version on each of the five routes; a failed never-live Fast Mode brand takes a new ZIP, a live one answers 409.
 - Factory: `install.ts` accepts a fast-sealed version with no code change; its migration test covers existing rows as `reviewed`.
 - UI (jsdom): submit, rejected list, warning confirmation, progress.
 
@@ -123,9 +132,11 @@ An empty contact keeps the text inside the ZIP. The screen says so next to the c
 
 1. Owner only (`fastInstall: "owner"`), the same as Generate.
 2. Warnings (for example PII inputs) need one extra confirmation click.
-3. Screenshots and similarity are skipped. Two brands can therefore look alike without a warning.
+3. Screenshots and similarity are skipped. Two brands can therefore look alike without a warning, and later templates are not compared with Fast Mode sites.
 4. Reusing the same ZIP on a second domain is allowed.
-5. Fast templates stay archived and cannot be unarchived.
+5. Fast templates stay archived, and the five server routes refuse them for other brands.
+6. A failed first install accepts a new ZIP on the same domain. A live brand does not.
+7. A ZIP that is already an approved template is refused and goes through the wizard.
 
 ## Left to the builder
 
