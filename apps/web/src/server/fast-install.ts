@@ -1,6 +1,6 @@
 /**
  * POST /api/brands/fast-install (Fast Mode, owner only): one multipart submit of a built ZIP with a domain, name and keyword.
- * Order: CSRF and role, fields, brand lookup, zone check, fast seal (template MCP), draft or replacement revision, install.
+ * Order: CSRF and role, fields, brand lookup, zone check, fast seal (template MCP), draft or replacement revision, second lint, install.
  * Nothing is written before the seal, and a repeated submit of the same bytes reuses the sealed version.
  */
 import { BrandProfile, FastInstallFields, FastInstallResponse, FastSealResult, withTextDefaults, withThemeVars, type AdminRequestContext } from "@anjuna/contracts";
@@ -82,6 +82,16 @@ async function addReplacement(env: Env, ctx: AdminRequestContext, brand: Existin
   return claim!.meta.changes === 1 ? revisionId : null;
 }
 
+/** Removes the revision this request added, and its brand when the request created it, unless an install took the revision. */
+async function withdraw(env: Env, ctx: AdminRequestContext, brandId: string, revisionId: string, createdBrand: boolean): Promise<void> {
+  await env.FACTORY.batch([
+    env.FACTORY.prepare("DELETE FROM brand_revisions WHERE revision_id = ?1 AND NOT EXISTS (SELECT 1 FROM installs WHERE to_revision_id = ?1 OR from_revision_id = ?1)").bind(revisionId),
+    env.FACTORY.prepare(`INSERT INTO audit_log (actor_id,actor_role,action,entity_type,entity_id,after_json,created_at)
+      SELECT ?1,?2,'brand.fast_withdraw','brand',?3,?4,?5 WHERE changes() = 1`).bind(ctx.actor_id, ctx.actor_role, brandId, JSON.stringify({ revision_id: revisionId }), new Date().toISOString()),
+    ...(createdBrand ? [env.FACTORY.prepare("DELETE FROM brands WHERE brand_id = ?1 AND status = 'draft' AND NOT EXISTS (SELECT 1 FROM brand_revisions WHERE brand_id = ?1) AND NOT EXISTS (SELECT 1 FROM installs WHERE brand_id = ?1)").bind(brandId)] : []),
+  ]);
+}
+
 async function fastSeal(env: Env, ctx: AdminRequestContext, email: string, input: { file: File; domain: string; brand_id: string | null; confirm: boolean }): Promise<FastSealResult | Response> {
   const unavailable = () => json(502, { error: "fast_seal_unavailable", message: "Template MCP did not answer the Fast Mode request" });
   if (!env.TEMPLATE_MCP) return unavailable();
@@ -129,9 +139,8 @@ async function fastInstall(request: Request, env: Env, ctx: AdminRequestContext,
   if (!read.ok) return read.response;
   if (!read.zone.zone_active || read.zone.conflicting_records.length > 0) return json(422, { error: "zone_not_ready", zone: read.zone });
 
-  const sealed = await fastSeal(env, ctx, email, {
-    file: form.get("file") as File, domain: fields.domain, brand_id: existing?.brand_id ?? null, confirm: form.get("confirm_warnings") === "1",
-  });
+  const file = form.get("file") as File;
+  const sealed = await fastSeal(env, ctx, email, { file, domain: fields.domain, brand_id: existing?.brand_id ?? null, confirm: form.get("confirm_warnings") === "1" });
   if (sealed instanceof Response) return sealed;
   if (sealed.status === "rejected") return json(422, { error: "template_rejected", issues: sealed.issues, warnings: sealed.warnings });
   if (sealed.status === "needs_confirmation") return json(409, { error: "confirm_warnings", warnings: sealed.warnings });
@@ -158,6 +167,16 @@ async function fastInstall(request: Request, env: Env, ctx: AdminRequestContext,
     const body = await created.json() as { brand: { brand_id: string }; revision: { revision_id: string } };
     brandId = body.brand.brand_id;
     revisionId = body.revision.revision_id;
+  }
+
+  // The seal read the deny list before this brand row existed, so two submits at once could each name the other's domain.
+  // Both rows are stored by now: the same lint again sees every brand, and a ZIP that fails it is withdrawn uninstalled.
+  const recheck = await fastSeal(env, ctx, email, { file, domain: fields.domain, brand_id: brandId, confirm: true });
+  if (recheck instanceof Response || recheck.template_version_id !== versionId) {
+    await withdraw(env, ctx, brandId, revisionId, !existing);
+    if (recheck instanceof Response) return recheck;
+    if (recheck.status === "rejected") return json(422, { error: "template_rejected", issues: recheck.issues, warnings: recheck.warnings });
+    return json(502, { error: "fast_seal_unavailable", message: "The sealed version changed before the install" });
   }
 
   const started = await startInstall(new Request(request.url, {

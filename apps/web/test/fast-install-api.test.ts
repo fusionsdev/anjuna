@@ -87,7 +87,8 @@ describe("POST /api/brands/fast-install", () => {
   it("seals, creates the draft without contact and starts the install", async () => {
     const name = domain();
     const { brand_id, install_id } = await started({ domain: name });
-    expect(sealCalls).toHaveLength(1);
+    expect(sealCalls).toHaveLength(2);
+    expect([sealCalls[1]!.get("brand_id"), sealCalls[1]!.get("confirm_warnings")]).toEqual([brand_id, "1"]);
     expect(Object.fromEntries(["domain", "brand_id", "confirm_warnings", "label"].map((key) => [key, sealCalls[0]!.get(key)])))
       .toEqual({ domain: name, brand_id: "", confirm_warnings: "", label: "owner@example.test" });
     expect(await (sealCalls[0]!.get("file") as Blob).text()).toBe("zip bytes");
@@ -144,7 +145,7 @@ describe("POST /api/brands/fast-install", () => {
     await finish(brand_id, install_id, "live");
     const response = await submit({ domain: name });
     expect([response.status, await response.json()]).toEqual([409, expect.objectContaining({ brand_id })]);
-    expect(sealCalls).toHaveLength(1);
+    expect(sealCalls).toHaveLength(2);
   });
 
   it("returns the brand id when the install dispatch fails", async () => {
@@ -162,7 +163,7 @@ describe("POST /api/brands/fast-install", () => {
     sealAnswer = sealed("sealed", { template_version_id: FAST2 });
     const second = await started({ domain: name, name: "Renamed Brand" });
     expect(second.brand_id).toBe(first.brand_id);
-    expect(sealCalls[1]!.get("brand_id")).toBe(first.brand_id);
+    expect(sealCalls[2]!.get("brand_id")).toBe(first.brand_id);
     expect(dispatched[1]).toMatchObject({ revision_id: `${first.brand_id}_rev_2` });
     const { results } = await env.FACTORY.prepare("SELECT revision, template_version_id, config_json FROM brand_revisions WHERE brand_id = ?1 ORDER BY revision").bind(first.brand_id).all<{ revision: number; template_version_id: string; config_json: string }>();
     expect(results.map((r) => r.template_version_id)).toEqual([FAST, FAST2]);
@@ -176,6 +177,34 @@ describe("POST /api/brands/fast-install", () => {
 });
 
 describe("replacement races", () => {
+  const secondLint = (answer: () => Response) => {
+    const first = sealAnswer;
+    let calls = 0;
+    sealAnswer = () => (++calls === 1 ? first() : answer());
+  };
+
+  it.each<[string, () => Response, number, string]>([
+    ["names a brand stored since the seal", sealed("rejected", { issues: [{ rule: "brand", message: "other.example", fix: "f" }] }), 422, "template_rejected"],
+    ["cannot be linted again", () => new Response("down", { status: 503 }), 502, "fast_seal_unavailable"],
+  ])("withdraws the draft and frees the domain when the ZIP %s", async (_name, answer, status, error) => {
+    const name = domain();
+    secondLint(answer);
+    const response = await submit({ domain: name });
+    expect([response.status, (await response.json() as { error: string }).error]).toEqual([status, error]);
+    expect([await brandOf(name), dispatched.length]).toEqual([null, 0]);
+    sealAnswer = sealed("sealed", { template_version_id: FAST });
+    await started({ domain: name });
+  });
+
+  it("withdraws only the new revision of a replacement", async () => {
+    const { name, brand_id } = await failedBrand();
+    sealAnswer = sealed("sealed", { template_version_id: FAST2 });
+    secondLint(sealed("rejected", { issues: [{ rule: "brand", message: "m", fix: "f" }] }));
+    expect((await submit({ domain: name })).status).toBe(422);
+    expect((await env.FACTORY.prepare("SELECT template_version_id FROM brand_revisions WHERE brand_id = ?1").bind(brand_id).all()).results).toEqual([{ template_version_id: FAST }]);
+    expect(dispatched).toHaveLength(1);
+  });
+
   const failedBrand = async () => {
     const name = domain();
     const first = await started({ domain: name });
@@ -189,7 +218,7 @@ describe("replacement races", () => {
     await finish(first.brand_id, first.install_id, "live");
     await env.FACTORY.prepare("UPDATE brands SET status = 'failed', current_revision_id = NULL WHERE brand_id = ?1").bind(first.brand_id).run();
     expect((await submit({ domain: name })).status).toBe(409);
-    expect(sealCalls).toHaveLength(1);
+    expect(sealCalls).toHaveLength(2);
   });
 
   it("accepts a new ZIP after the automatic rollback of a failed smoke test", async () => {

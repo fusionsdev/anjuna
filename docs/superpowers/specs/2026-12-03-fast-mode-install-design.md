@@ -113,6 +113,7 @@ A bad ZIP on a first install would otherwise lock the domain, because retry reus
 | Crash after seal, before the draft | Sending the form again reuses the sealed version by SHA-256. |
 | `createDraft` ok, install dispatch fails | The draft stays; the response carries the brand id and the dispatch error. |
 | Smoke fails | Existing automatic rollback. Brand status `failed`. |
+| Two submits for two domains at once, each ZIP naming the other | After the brand row is stored, the same lint runs again. A ZIP that fails it is not installed, and the new revision (and new brand) is removed. |
 | Two submits for one domain | The UNIQUE domain constraint admits one; the other gets 409. |
 
 ## Screens
