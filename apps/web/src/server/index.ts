@@ -39,6 +39,7 @@ import { handleLeadsRoute } from "./leads.js";
 import { handleAdsCapsSettingRoute, handleFxSettingRoute, handleMicrosoftAdsSettingRoute, handleSettingsRoute, readFxSetting } from "./settings.js";
 import { withUsd } from "./money.js";
 import { handleSuppressionsRoute } from "./suppressions.js";
+import { handleFastInstallRoute } from "./fast-install.js";
 import { handleTemplateRoute } from "./templates.js";
 import { handleTrafficRiskRoute } from "./traffic-risk.js";
 import { handleTrafficLogRoute } from "./traffic-log.js"; // spec traffic
@@ -140,6 +141,9 @@ async function route(
 
   // Panel redesign (Task 4): every live brand's checklist in one read, for Home and the Brands screen.
   if (path === "/api/brands/checklists" && method === "GET") return readBrandChecklists(env, ctx);
+
+  const fastInstall = await handleFastInstallRoute(request, env, path, ctx, email);
+  if (fastInstall) return fastInstall;
 
   const lifecycle = await handleLifecycleRoute(request, env, url, path, ctx);
   if (lifecycle) return lifecycle;

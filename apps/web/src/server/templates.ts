@@ -56,9 +56,10 @@ interface VersionRow {
   archived: number;
   category_id: string | null;
   was_approved: number;
+  seal_mode: "reviewed" | "fast";
 }
 
-const SUMMARY_COLUMNS = `v.template_version_id, v.template_id, t.name, v.version, v.status, v.submitted_by_label, v.created_at, v.sealed_at,
+const SUMMARY_COLUMNS = `v.template_version_id, v.template_id, t.name, v.version, v.status, v.submitted_by_label, v.created_at, v.sealed_at, v.seal_mode,
   EXISTS(SELECT 1 FROM certifications c WHERE c.template_version_id = v.template_version_id
     AND c.check_name = 'screenshot_desktop' AND c.result = 'pass' AND c.artifact_r2_key IS NOT NULL) AS has_thumbnail,
   (SELECT COUNT(DISTINCT b.brand_id) FROM brands b
@@ -84,6 +85,7 @@ const summary = (row: VersionRow, similarityFailCount = 0) => ({
   category_id: row.category_id,
   was_approved: row.was_approved === 1,
   similarity_fail_count: similarityFailCount,
+  seal_mode: row.seal_mode,
 });
 
 /**
@@ -154,7 +156,7 @@ export async function handleTemplateRoute(request: Request, env: Env, path: stri
     const includeArchived = new URL(request.url).searchParams.get("include_archived") === "1";
     const { results } = await env.FACTORY.prepare(
       `SELECT ${SUMMARY_COLUMNS} FROM template_versions v JOIN templates t ON t.template_id = v.template_id
-       ${includeArchived ? "" : "WHERE t.archived_at IS NULL"}
+       ${includeArchived ? "" : "WHERE t.archived_at IS NULL AND v.seal_mode = 'reviewed'"}
        ORDER BY v.created_at DESC, v.template_version_id LIMIT 200`,
     ).all<VersionRow>();
     const { results: categories } = await env.FACTORY.prepare("SELECT id, name, sort FROM template_categories ORDER BY sort, name").all<TemplateCategory>();

@@ -30,14 +30,15 @@ const forbidden = (action: PanelAction, role: AdminRequestContext["actor_role"])
 const issues = (error: { issues: Array<{ path: PropertyKey[]; message: string }> }) =>
   json(422, { error: "invalid", issues: error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message })) });
 
-interface DraftRow { brand_id: string; name: string; domain: string; keyword_default: string | null; status: string; current_revision_id: string | null; revision_id: string; revision: number; template_version_id: string; form_artifact_id: string; config_json: string }
+interface DraftRow { brand_id: string; name: string; domain: string; keyword_default: string | null; status: string; current_revision_id: string | null; revision_id: string; revision: number; template_version_id: string; form_artifact_id: string; config_json: string; seal_mode: "reviewed" | "fast" | null }
 
 /**
  * The brand and the revision the wizard opens: the latest one for a draft, the current one for a live brand (after a
  * rollback the latest revision is not the one it serves). Null when the brand does not exist.
  */
 async function readDraft(env: Env, brandId: string): Promise<DraftRow | null> {
-  return env.FACTORY.prepare(`SELECT b.brand_id, b.name, b.domain, b.keyword_default, b.status, b.current_revision_id, r.revision_id, r.revision, r.template_version_id, r.form_artifact_id, r.config_json
+  return env.FACTORY.prepare(`SELECT b.brand_id, b.name, b.domain, b.keyword_default, b.status, b.current_revision_id, r.revision_id, r.revision, r.template_version_id, r.form_artifact_id, r.config_json,
+      (SELECT v.seal_mode FROM template_versions v WHERE v.template_version_id = r.template_version_id) AS seal_mode
     FROM brands b JOIN brand_revisions r ON r.revision_id = CASE WHEN b.status = 'live' THEN COALESCE(b.current_revision_id, (SELECT revision_id FROM brand_revisions WHERE brand_id = b.brand_id ORDER BY revision DESC LIMIT 1))
       ELSE (SELECT revision_id FROM brand_revisions WHERE brand_id = b.brand_id ORDER BY revision DESC LIMIT 1) END
     WHERE b.brand_id = ?1`).bind(brandId).first<DraftRow>();
@@ -54,6 +55,7 @@ function draftBody(row: DraftRow & { status: WizardStatus }) {
     brand: { brand_id: row.brand_id, name: row.name, domain: row.domain, keyword_default: row.keyword_default, status: row.status },
     revision: { revision_id: row.revision_id, revision: row.revision, template_version_id: row.template_version_id, form_artifact_id: row.form_artifact_id },
     ...(profile ? { profile } : {}),
+    ...(row.seal_mode ? { seal_mode: row.seal_mode } : {}),
     // The live revision this read saw. wizard-redeploy refuses a save whose base no longer matches it.
     ...(row.status === "live" && row.current_revision_id ? { base_revision_id: row.current_revision_id } : {}),
   });
@@ -62,19 +64,26 @@ function draftBody(row: DraftRow & { status: WizardStatus }) {
 async function zoneCheck(request: Request, env: Env): Promise<Response> {
   const parsed = ZoneCheckRequest.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return issues(parsed.error);
-  if (!env.FACTORY_WORKER) return json(502, { error: "zone_check_unavailable", message: "Factory Worker binding is missing" });
+  const read = await readZone(env, parsed.data);
+  return read.ok ? json(200, read.zone) : read.response;
+}
+
+/** The factory Worker's zone check, read-only. Shared by the wizard and Fast Mode. */
+export async function readZone(env: Env, input: { domain: string; brand_id?: string }): Promise<{ ok: true; zone: ZoneCheckResponse } | { ok: false; response: Response }> {
+  const failed = (error: string, message: string) => ({ ok: false as const, response: json(502, { error, message }) });
+  if (!env.FACTORY_WORKER) return failed("zone_check_unavailable", "Factory Worker binding is missing");
   let response: Response;
   try {
     response = await env.FACTORY_WORKER.fetch(new Request("https://factory/zone-check", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(parsed.data),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
     }));
   } catch {
-    return json(502, { error: "zone_check_unavailable", message: "Factory Worker transport failed" });
+    return failed("zone_check_unavailable", "Factory Worker transport failed");
   }
   const body = await response.json().catch(() => null) as { message?: unknown } | null;
-  if (!response.ok) return json(502, { error: "zone_check_failed", message: typeof body?.message === "string" ? body.message : `Factory Worker returned ${response.status}` });
+  if (!response.ok) return failed("zone_check_failed", typeof body?.message === "string" ? body.message : `Factory Worker returned ${response.status}`);
   const result = ZoneCheckResponse.safeParse(body);
-  return result.success ? json(200, result.data) : json(502, { error: "zone_check_failed", message: "Factory Worker answered with an unexpected shape" });
+  return result.success ? { ok: true, zone: result.data } : failed("zone_check_failed", "Factory Worker answered with an unexpected shape");
 }
 
 async function duplicate(request: Request, env: Env, ctx: AdminRequestContext, sourceId: string): Promise<Response> {

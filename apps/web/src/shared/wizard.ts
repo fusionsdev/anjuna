@@ -40,6 +40,8 @@ export const WizardDraft = UpdateBrandDraftResponse.omit({ changed: true }).exte
   brand: UpdateBrandDraftResponse.shape.brand.extend({ status: z.enum(["draft", "failed", "live"]) }),
   /** A live brand only: brands.current_revision_id when the wizard opened. wizard-redeploy sends it back as its base. */
   base_revision_id: z.string().min(1).optional(),
+  /** How the revision's template was sealed. A fast one needs no contact and is a valid pick for this brand only. */
+  seal_mode: z.enum(["reviewed", "fast"]).optional(),
 });
 export type WizardDraft = z.infer<typeof WizardDraft>;
 

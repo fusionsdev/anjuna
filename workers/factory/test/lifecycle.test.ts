@@ -43,6 +43,15 @@ describe("factory lifecycle preflight", () => {
     })).toMatchObject({ brand_id: "brand-a" });
   });
 
+  it("refuses a Fast Mode version as an upgrade target", () => {
+    const input = {
+      from_template_version_id: "v1", to_template_version_id: "v2", canary_brand_id: "brand-a",
+      from_template: { template_id: "t", status: "sealed" }, artifact: { present: true, payload_version: "2026-01", bundle_form_version: "form@test" },
+    };
+    expect(() => validateUpgradeSelection({ ...input, to_template: { template_id: "t", status: "sealed", seal_mode: "reviewed" } })).not.toThrow();
+    expect(() => validateUpgradeSelection({ ...input, to_template: { template_id: "t", status: "sealed", seal_mode: "fast" } })).toThrow(/Fast Mode/);
+  });
+
   it.each<any>([
     ["revision ownership", { revision: { brand_id: "brand-b" } }],
     ["unsealed template", { revision: { template_status: "draft" } }],

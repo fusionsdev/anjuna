@@ -9,6 +9,7 @@ export async function queueInstallRetry(
     .bind(sourceId).first();
   const now = new Date().toISOString();
   // One successor per receipted attempt, even if two requests overlap a fast failure.
+  // A never-live brand retries only its latest revision: an older one holds a ZIP that Fast Mode replaced, and its receipts belong to that ZIP.
   // Further retries use the successor's ID, keeping the original evidence intact.
   const digest = terminal ? await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sourceId)) : null;
   const retryId = digest
@@ -16,7 +17,9 @@ export async function queueInstallRetry(
     : sourceId;
   const eligible = `status='failed'
     AND EXISTS (SELECT 1 FROM brands b WHERE b.brand_id=installs.brand_id
-      AND b.status IN ('draft','live','failed') AND b.current_revision_id IS installs.from_revision_id)
+      AND b.status IN ('draft','live','failed') AND b.current_revision_id IS installs.from_revision_id
+      AND (b.current_revision_id IS NOT NULL OR installs.to_revision_id IS NULL
+        OR installs.to_revision_id = (SELECT r.revision_id FROM brand_revisions r WHERE r.brand_id=b.brand_id ORDER BY r.revision DESC LIMIT 1)))
     AND NOT EXISTS (SELECT 1 FROM installs active WHERE active.brand_id=installs.brand_id AND active.status IN ('queued','running'))`;
   const claim = terminal
     ? db.prepare(`INSERT OR IGNORE INTO installs

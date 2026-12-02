@@ -142,6 +142,8 @@ export interface ValidateContext {
   templates: Array<{ template_version_id: string }>;
   /** A live brand's current template version: valid even when archived or outside the template list. */
   currentTemplateId?: string | null;
+  /** currentTemplateId is a Fast Mode version: contact is optional while it stays selected. */
+  fast?: boolean;
 }
 
 const REQUIRED_CONTACT: FieldKey[] = ["phone", "address", "email"];
@@ -162,7 +164,7 @@ export function validateStep(step: StepId, f: WizardForm, ctx: ValidateContext):
       const keyword = BrandDraftKeyword.safeParse(f.keyword);
       if (f.keyword.trim() === "") errors.keyword = requiredText("keyword");
       else if (!keyword.success) errors.keyword = describeIssue("keyword", keyword.error.issues[0]!);
-      required(REQUIRED_CONTACT);
+      if (!(ctx.fast && f.template_version_id === ctx.currentTemplateId)) required(REQUIRED_CONTACT);
       return { ...profileErrors({ contact: contactOf(f) }), ...errors };
     }
     case "template":
@@ -192,9 +194,9 @@ export function stepOfField(field: FieldKey): number {
  * so the Template step counts as done once the Copy group was saved. An employee who cannot set tracking ids
  * is never held at the Tracking step.
  */
-export function firstIncompleteStep(profile: BrandProfile | undefined, opts: { canEditTracking: boolean }): number {
+export function firstIncompleteStep(profile: BrandProfile | undefined, opts: { canEditTracking: boolean; fast?: boolean }): number {
   const contact = profile?.contact;
-  if (!contact?.phone || !contact.address || !contact.email) return indexOfStep("brand");
+  if (!opts.fast && (!contact?.phone || !contact.address || !contact.email)) return indexOfStep("brand");
   if (!profile?.copy) return indexOfStep("template");
   if (opts.canEditTracking && !profile.ads) return indexOfStep("tracking");
   return indexOfStep("review");
