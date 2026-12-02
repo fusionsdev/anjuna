@@ -1,0 +1,121 @@
+import { env } from "cloudflare:workers";
+import { strToU8, zipSync } from "fflate";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { FastSealResult } from "@anjuna/contracts";
+import { handleImportRequest } from "../src/import-service";
+import { readZip } from "../src/archive";
+import { goodSite, toZip, withFile, withIndex } from "./fixtures";
+import { addBrand, NOW, resetDb, setupDb } from "./helpers";
+
+vi.mock("../src/screenshots", () => ({ takeScreenshot: vi.fn() }));
+import { takeScreenshot } from "../src/screenshots";
+
+const post = (zip: Uint8Array, fields: Record<string, string> = {}) => {
+  const form = new FormData();
+  form.set("file", new Blob([new Uint8Array(zip)]), "site.zip");
+  for (const [key, value] of Object.entries({ domain: "fast.example", brand_id: "", confirm_warnings: "", sealed_by: "usr_owner", label: "owner@example.test", ...fields })) form.set(key, value);
+  return handleImportRequest(new Request("https://template-mcp/fast-seal-zip", { method: "POST", body: form }), env);
+};
+// goodSite() may carry advisories, so "seal it" always confirms.
+const seal = async (zip: Uint8Array, fields: Record<string, string> = {}) => {
+  const response = await post(zip, { confirm_warnings: "1", ...fields });
+  expect(response.status).toBe(200);
+  return FastSealResult.parse(await response.json());
+};
+const count = async (table: string) => (await env.FACTORY.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
+const r2Count = async () => (await env.ARTIFACTS.list({ prefix: "templates/fast-" })).objects.length;
+
+beforeAll(setupDb);
+beforeEach(async () => {
+  await resetDb();
+  for (const object of (await env.ARTIFACTS.list({ prefix: "templates/fast-" })).objects) await env.ARTIFACTS.delete(object.key);
+  vi.mocked(takeScreenshot).mockReset();
+});
+
+describe("POST /fast-seal-zip", () => {
+  it("seals a passing ZIP in an archived template without screenshots or a fingerprint", async () => {
+    const result = await seal(toZip(goodSite()));
+    expect(result).toMatchObject({ status: "sealed", issues: [] });
+    const row = await env.FACTORY.prepare(`SELECT v.status, v.seal_mode, v.sealed_by, v.version, v.r2_key, v.submitted_by_label, v.text_defaults_json, t.archived_at
+      FROM template_versions v JOIN templates t ON t.template_id = v.template_id WHERE v.template_version_id = ?1`).bind(result.template_version_id).first<Record<string, unknown>>();
+    expect(row).toMatchObject({ status: "sealed", seal_mode: "fast", sealed_by: "usr_owner", version: 1, submitted_by_label: "owner@example.test" });
+    expect(row!.archived_at).not.toBeNull();
+    expect(row!.text_defaults_json).not.toBeNull();
+    expect(await env.ARTIFACTS.head(String(row!.r2_key))).not.toBeNull();
+    expect((await env.FACTORY.prepare("SELECT check_name, result FROM certifications").all()).results).toEqual([{ check_name: "lint", result: "pass" }]);
+    expect(await count("template_fingerprints")).toBe(0);
+    expect((await env.FACTORY.prepare("SELECT actor_id, actor_role FROM audit_log WHERE action = 'template.fast_seal' AND entity_id = ?1").bind(result.template_version_id).all()).results)
+      .toEqual([{ actor_id: "usr_owner", actor_role: "owner" }]);
+    expect(takeScreenshot).not.toHaveBeenCalled();
+    await expect(env.FACTORY.prepare("UPDATE template_versions SET seal_mode = 'reviewed'").run()).rejects.toThrow(/immutable/);
+  });
+
+  it.each<[string, (html: string) => string]>([
+    ["a missing keyword slot", (html) => html.replace("<span data-kw>", "<span>")],
+    ["a missing CTA form", (html) => html.replaceAll("data-cta", "data-nope")],
+    ["an external script", (html) => html.replace("</body>", '<script src="https://cdn.example.net/x.js"></script></body>')],
+    ["another brand's domain", (html) => html.replace("</body>", "<p>otherbrand.example</p></body>")],
+    ["a retired brand's domain", (html) => html.replace("</body>", "<p>retiredbrand.example</p></body>")],
+  ])("rejects %s and stores nothing", async (_name, edit) => {
+    await addBrand("brand_other", "Other Brand Co", "otherbrand.example");
+    await addBrand("brand_retired", "Retired Brand Co", "retiredbrand.example");
+    await env.FACTORY.prepare("UPDATE brands SET status = 'retired' WHERE brand_id = 'brand_retired'").run();
+    const result = await seal(toZip(withIndex(goodSite(), edit)));
+    expect(result.status).toBe("rejected");
+    expect(result.issues.length).toBeGreaterThan(0);
+    expect([await count("template_versions"), await count("templates"), await r2Count()]).toEqual([0, 0, 0]);
+  });
+
+  it("asks for confirmation of warnings, stores nothing, and seals once confirmed", async () => {
+    const zip = toZip(withIndex(goodSite(), (html) => html.replace("</body>", '<input name="email"></body>')));
+    const first = FastSealResult.parse(await (await post(zip)).json());
+    expect(first.status).toBe("needs_confirmation");
+    expect(first.warnings.map((issue) => issue.rule)).toContain("pii");
+    expect([await count("template_versions"), await r2Count()]).toEqual([0, 0]);
+    expect((await seal(zip)).status).toBe("sealed");
+  });
+
+  it("reuses the same bytes, also when two requests race", async () => {
+    const [a, b] = await Promise.all([seal(toZip(goodSite())), seal(toZip(goodSite()))]);
+    expect(a!.template_version_id).toBe(b!.template_version_id);
+    expect(await seal(toZip(goodSite()), { domain: "second.example" })).toMatchObject({ status: "reused", template_version_id: a!.template_version_id });
+    expect(await count("template_versions")).toBe(1);
+  });
+
+  it("lints reused bytes again: a ZIP naming the first brand is rejected for a second one, and accepted as that brand's replacement", async () => {
+    const zip = toZip(withIndex(goodSite(), (html) => html.replace("</body>", "<p>firstbrand.example</p></body>")));
+    expect((await seal(zip, { domain: "firstbrand.example" })).status).toBe("sealed");
+    await addBrand("brand_first", "First Brand Co", "firstbrand.example");
+    expect((await seal(zip, { domain: "second.example" })).status).toBe("rejected");
+    expect((await seal(zip, { domain: "firstbrand.example", brand_id: "brand_first" })).status).toBe("reused");
+  });
+
+  it("does not take over a version of the normal path", async () => {
+    const { template_version_id } = await seal(toZip(goodSite()));
+    const { sha256 } = (await env.FACTORY.prepare("SELECT sha256 FROM template_versions").first<{ sha256: string }>())!;
+    await env.FACTORY.batch([
+      env.FACTORY.prepare("DELETE FROM certifications"), env.FACTORY.prepare("DELETE FROM template_versions"),
+      env.FACTORY.prepare("INSERT INTO template_versions (template_version_id, template_id, version, sha256, r2_key, status, created_by, created_at) SELECT 'tv_n', template_id, 1, ?1, 'k', 'certified', 'u', ?2 FROM templates").bind(sha256, NOW),
+    ]);
+    expect(template_version_id).not.toBeNull();
+    expect((await seal(toZip(goodSite()))).status).toBe("awaiting_approval");
+    await env.FACTORY.prepare("UPDATE template_versions SET status = 'sealed', sealed_by = 'u', sealed_at = ?1").bind(NOW).run();
+    expect(await seal(toZip(goodSite()))).toMatchObject({ status: "already_reviewed", template_version_id: null });
+  });
+
+  it("stores only the linted dist folder of a wrapped ZIP", async () => {
+    const wrapped = withFile(new Map([...goodSite()].map(([path, bytes]) => [`dist/${path}`, bytes])), "outside.html", "<p>otherbrand.example</p>");
+    const result = await seal(toZip(wrapped));
+    expect(result.status).toBe("sealed");
+    const { r2_key } = (await env.FACTORY.prepare("SELECT r2_key FROM template_versions").first<{ r2_key: string }>())!;
+    const stored = readZip(new Uint8Array(await (await env.ARTIFACTS.get(r2_key))!.arrayBuffer()));
+    expect([...stored.keys()].sort()).toEqual([...goodSite().keys()].sort());
+  });
+
+  it("answers 422 for bad input", async () => {
+    expect((await post(strToU8("not a zip"))).status).toBe(422);
+    expect((await post(toZip(goodSite()), { sealed_by: "" })).status).toBe(422);
+    const source = await post(zipSync({ "package.json": strToU8("{}"), "src/main.tsx": strToU8("x") }));
+    expect([source.status, await source.json()]).toEqual([422, { error: "needs_build", message: "Upload the built dist folder" }]);
+  });
+});

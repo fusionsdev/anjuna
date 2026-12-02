@@ -79,7 +79,7 @@ export function result(partial: Partial<SubmitResult> & Pick<SubmitResult, "stat
   };
 }
 
-const toIssue = (issue: Issue): TemplateSubmitIssue => ({
+export const toIssue = (issue: Issue): TemplateSubmitIssue => ({
   rule: issue.rule,
   ...(issue.file ? { file: issue.file } : {}),
   message: issue.message,

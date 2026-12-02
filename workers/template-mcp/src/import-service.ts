@@ -1,11 +1,12 @@
 /**
- * Dashboard URL and ZIP imports: POST /submit-url and /submit-zip behind TemplateImportService. Only the
+ * Dashboard URL and ZIP imports: POST /submit-url, /submit-zip and /fast-seal-zip (Fast Mode) behind TemplateImportService. Only the
  * anjuna-web service binding reaches it; the public fetch handler never routes here. The public builder-key
  * /submit-zip lives in builder-zip.ts.
  */
 import { z } from "zod";
 import type { TemplateThemeVarsResponse } from "@anjuna/contracts";
 import { TemplateZipImportRequest } from "@anjuna/contracts";
+import { fastSealZip } from "./fast-seal";
 import { readZipForm } from "./zip-form";
 import { InputError, readZip } from "./archive";
 import type { Env } from "./env";
@@ -28,6 +29,36 @@ export const json = (body: unknown, status = 200) =>
 
 /** Zod issues as the 422 body lists them: dotted path and message. */
 export const issueList = (error: z.ZodError) => error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }));
+
+const FastSealRequest = z.strictObject({
+  domain: z.string().min(1).max(253),
+  brand_id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).nullable(),
+  confirm_warnings: z.boolean(),
+  sealed_by: z.string().min(1).max(128),
+  label: z.string().min(1).max(254),
+});
+
+/** Fast Mode: the panel Worker has checked the owner session; the answer says whether the ZIP may serve a brand. */
+async function fastSeal(request: Request, env: Env): Promise<Response> {
+  let form: FormData;
+  try {
+    form = await readZipForm(request);
+  } catch (error) {
+    return json({ error: "invalid", message: error instanceof Error ? error.message : "Invalid ZIP upload" }, 422);
+  }
+  const parsed = FastSealRequest.safeParse({
+    domain: form.get("domain"), brand_id: form.get("brand_id") || null, confirm_warnings: form.get("confirm_warnings") === "1",
+    sealed_by: form.get("sealed_by"), label: form.get("label"),
+  });
+  if (!parsed.success) return json({ error: "invalid", issues: issueList(parsed.error) }, 422);
+  try {
+    return json(await fastSealZip(env, { ...parsed.data, zip: new Uint8Array(await (form.get("file") as File).arrayBuffer()) }));
+  } catch (error) {
+    if (error instanceof InputError) return json({ error: error.code, message: error.message }, 422);
+    console.error("fast seal failed", error instanceof Error ? error.message : String(error));
+    return json({ error: "internal" }, 500);
+  }
+}
 
 /** Read-only: re-runs the color detector on the archive stored for a version. The owner reviews the map before saving it. */
 async function detectThemeVars(request: Request, env: Env): Promise<Response> {
@@ -52,8 +83,9 @@ async function detectThemeVars(request: Request, env: Env): Promise<Response> {
 
 export async function handleImportRequest(request: Request, env: Env): Promise<Response> {
   const path = new URL(request.url).pathname;
-  if (request.method !== "POST" || !["/submit-url", "/submit-zip", "/detect-theme-vars"].includes(path)) return json({ error: "not_found" }, 404);
+  if (request.method !== "POST" || !["/submit-url", "/submit-zip", "/fast-seal-zip", "/detect-theme-vars"].includes(path)) return json({ error: "not_found" }, 404);
   if (path === "/detect-theme-vars") return detectThemeVars(request, env);
+  if (path === "/fast-seal-zip") return fastSeal(request, env);
   if (path === "/submit-zip") {
     let form: FormData;
     try {

@@ -115,7 +115,7 @@ ad click → landing (brand name in H1) → /go → Anjuna Form → submit → c
 | --- | --- |
 | TP-1 | Static export only: Astro (SSG), vinext/Next.js `output: 'export'`, or React (Vite SPA). We never build templates and never run template server code. |
 | TP-2 | **Template contract.** Every template must have:• exactly one `<KeywordSlot default="…">` (renders `<span data-kw>`) inside the H1;• a CTA form `data-cta` that sends `requested_amount` + `zip` to `/go`;• real legal pages: privacy, terms, do-not-sell, disclosures;• no "Personal Loan(s)" wording;• no PII inputs;• no external scripts or analytics;• tokens only in HTML or JSON;• Astro styles marked `is:global`. |
-| TP-3 | **Certification.** Lint, identity scan, and Browser Rendering screenshots on desktop and mobile. The owner then seals the version: it becomes immutable, is identified by SHA-256 and is stored in R2. |
+| TP-3 | **Certification.** Lint, identity scan, and Browser Rendering screenshots on desktop and mobile. The owner then seals the version: it becomes immutable, is identified by SHA-256 and is stored in R2. Fast Mode (owner only) seals a ZIP that passes the blocking lint without screenshots or a separate approval; it is marked `seal_mode = fast` and serves Fast Mode brands only. |
 | TP-4 | **Recommended tools.** OpenDesign (local, agent-driven) or Bolt.new, both targeting Astro. v0 (Next.js static export) as a second choice. Stitch or Magic Patterns for design exploration. Lovable is not recommended because it produces an SPA. |
 
 ### 6.5 Factory and control panel (`anjuna-factory`, `anjuna-web`)

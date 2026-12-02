@@ -384,6 +384,8 @@ export const LifecycleBrandSummary = z.strictObject({
   newer_form: z.strictObject({ form_artifact_id: Id, bundle_form_version: FormVersion }).optional(),
   /** The brand profile from the latest revision's config_json. Only the single-brand read carries it. */
   profile: BrandProfile.optional(),
+  /** How the template version of the brand's revision was sealed. Absent for a core-only brand. */
+  seal_mode: z.enum(["reviewed", "fast"]).optional(),
   /** The newest install row for the brand. */
   latest_install: LatestInstall.nullable().optional(),
 });
