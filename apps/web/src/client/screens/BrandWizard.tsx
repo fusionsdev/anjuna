@@ -60,7 +60,7 @@ export function BrandWizard({ me, brandId, initialStep, onClose, onGenerated }: 
   const canFinish = live ? roleAtLeast(me.role, PANEL_ROLE_TABLE.redeployBrand) : canGenerate;
   // A live brand's tracking is changed in Settings: the server refuses it in a redeploy, so the step is read-only here.
   const trackingEditable = canEditTracking && !live;
-  // The template a live brand runs now. It stays a valid pick even when archived or outside the template list.
+  // The template a live brand runs now, or a Fast Mode draft's own version. It stays a valid pick even when archived or outside the template list.
   const [liveTemplateId, setLiveTemplateId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -78,10 +78,10 @@ export function BrandWizard({ me, brandId, initialStep, onClose, onGenerated }: 
       setDefaults(tenant);
       if (existing) {
         setDraft(existing);
-        setLiveTemplateId(existing.brand.status === "live" ? existing.revision.template_version_id : null);
+        setLiveTemplateId(existing.brand.status === "live" || existing.seal_mode === "fast" ? existing.revision.template_version_id : null);
         setForm(formFromDraft(existing));
         setTheme(existing.profile?.theme ?? null);
-        setStep(initialStep ?? (existing.brand.status === "live" ? 0 : firstIncompleteStep(existing.profile, { canEditTracking })));
+        setStep(initialStep ?? (existing.brand.status === "live" ? 0 : firstIncompleteStep(existing.profile, { canEditTracking, fast: existing.seal_mode === "fast" })));
       } else {
         setForm((previous) => ({ ...previous, template_version_id: previous.template_version_id || approved[0]?.template_version_id || "" }));
       }
@@ -91,7 +91,7 @@ export function BrandWizard({ me, brandId, initialStep, onClose, onGenerated }: 
     return () => { active = false; };
   }, [brandId, initialStep, canEditTracking, reload]);
 
-  const ctx = useMemo(() => ({ hasDraft: draft !== null, canEditTracking: trackingEditable, templates, currentTemplateId: liveTemplateId }), [draft, trackingEditable, templates, liveTemplateId]);
+  const ctx = useMemo(() => ({ hasDraft: draft !== null, canEditTracking: trackingEditable, templates, currentTemplateId: liveTemplateId, fast: draft?.seal_mode === "fast" }), [draft, trackingEditable, templates, liveTemplateId]);
   const stepId = STEPS[step]!;
   const templateId = form.template_version_id;
 
@@ -157,7 +157,8 @@ export function BrandWizard({ me, brandId, initialStep, onClose, onGenerated }: 
       return;
     }
     const saved = await api.updateDraft(draft!.brand.brand_id, body);
-    setDraft({ brand: saved.brand, revision: saved.revision, ...(saved.profile ? { profile: saved.profile } : {}) });
+    // seal_mode names the version the draft opened on; the steps compare it with the selected template.
+    setDraft((current) => ({ brand: saved.brand, revision: saved.revision, ...(saved.profile ? { profile: saved.profile } : {}), ...(current?.seal_mode ? { seal_mode: current.seal_mode } : {}) }));
     setForm((previous) => ({ ...previous, keyword: saved.brand.keyword_default ?? previous.keyword }));
   }
 

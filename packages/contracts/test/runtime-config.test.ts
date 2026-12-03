@@ -34,6 +34,13 @@ describe("brand runtime config (#cfg)", () => {
     }
   });
 
+  it("amount and zip are both present or both absent", () => {
+    const { amount, zip, ...rest } = fixture<Record<string, unknown>>("runtime-config/cfg.valid.json");
+    expect(RuntimeConfig.safeParse(rest).success).toBe(true);
+    expect(RuntimeConfig.safeParse({ ...rest, amount }).success).toBe(false);
+    expect(RuntimeConfig.safeParse({ ...rest, zip }).success).toBe(false);
+  });
+
   it("keyword must already be clean (BR-4)", () => {
     const ok = fixture<Record<string, unknown>>("runtime-config/cfg.valid.json");
     expect(RuntimeConfig.safeParse({ ...ok, keyword: "fast cash loans" }).success).toBe(false);

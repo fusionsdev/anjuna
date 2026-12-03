@@ -121,6 +121,7 @@ export function TemplateTable({ items, categories, owner, busy, checked, openId,
                   <span className="tpl-status">
                     <Chip tone={statusTone[t.status]} dot>{statusLabel[t.status]}</Chip>
                     {t.archived && <Chip tone="neutral">เก็บถาวร</Chip>}
+                    {t.seal_mode === "fast" && <Chip tone="neutral">Fast</Chip>}
                   </span>
                 </td>
                 <td className="num">v{t.version}</td>

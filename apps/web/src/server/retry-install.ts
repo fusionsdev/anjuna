@@ -1,6 +1,16 @@
 import type { AdminRequestContext } from "@anjuna/contracts";
 import { compensatedInstallSql } from "@anjuna/factory-db";
 
+/**
+ * SQL true when Fast Mode added no replacement after the revision. A replacement has the id `<brand_id>_rev_<revision>`;
+ * redeploy and upgrade revisions have other ids, so they replace nothing here.
+ */
+export function notReplacedSql(brandExpr: string, revisionExpr: string): string {
+  return `NOT EXISTS (SELECT 1 FROM brand_revisions newer JOIN brand_revisions picked ON picked.revision_id = ${revisionExpr}
+    WHERE newer.brand_id = ${brandExpr} AND picked.brand_id = ${brandExpr} AND newer.revision > picked.revision
+      AND newer.revision_id = newer.brand_id || '_rev_' || newer.revision)`;
+}
+
 /** Queue one retry. Copy the successful prefix only when no compensation undid it. */
 export async function queueInstallRetry(
   db: D1Database, sourceId: string, ctx: AdminRequestContext,
@@ -9,6 +19,7 @@ export async function queueInstallRetry(
     .bind(sourceId).first();
   const now = new Date().toISOString();
   // One successor per receipted attempt, even if two requests overlap a fast failure.
+  // A never-live brand retries only a revision that was not replaced: a replaced one holds a ZIP that Fast Mode replaced, and its receipts belong to that ZIP.
   // Further retries use the successor's ID, keeping the original evidence intact.
   const digest = terminal ? await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sourceId)) : null;
   const retryId = digest
@@ -16,7 +27,9 @@ export async function queueInstallRetry(
     : sourceId;
   const eligible = `status='failed'
     AND EXISTS (SELECT 1 FROM brands b WHERE b.brand_id=installs.brand_id
-      AND b.status IN ('draft','live','failed') AND b.current_revision_id IS installs.from_revision_id)
+      AND b.status IN ('draft','live','failed') AND b.current_revision_id IS installs.from_revision_id
+      AND (b.current_revision_id IS NOT NULL OR installs.to_revision_id IS NULL
+        OR ${notReplacedSql("b.brand_id", "installs.to_revision_id")}))
     AND NOT EXISTS (SELECT 1 FROM installs active WHERE active.brand_id=installs.brand_id AND active.status IN ('queued','running'))`;
   const claim = terminal
     ? db.prepare(`INSERT OR IGNORE INTO installs

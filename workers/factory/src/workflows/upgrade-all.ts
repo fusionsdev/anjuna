@@ -1,4 +1,4 @@
-import { withTextDefaults, withThemeVars } from "@anjuna/contracts";
+import { withTextDefaults, withThemeVars, withoutDirectForm } from "@anjuna/contracts";
 import { effectiveThemeVarsSql } from "@anjuna/factory-db";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
@@ -15,7 +15,7 @@ export interface UpgradeAllParams {
   started_role: "owner";
 }
 
-interface UpgradeTemplate { template_id: string; status: string; }
+interface UpgradeTemplate { template_id: string; status: string; seal_mode?: string; }
 interface UpgradeArtifact { present: boolean; payload_version: string | null; bundle_form_version: string | null; }
 
 // Workflow instance IDs allow at most 100 chars of [A-Za-z0-9_-]; raw brand/user ids overflow that, so hash the command identity.
@@ -80,6 +80,7 @@ export function validateUpgradeSelection(input: {
 }): void {
   if (input.from_template_version_id === input.to_template_version_id) throw new Error("Upgrade source and target versions must be different");
   if (input.to_template.status !== "sealed") throw new Error("Upgrade target template version is not sealed");
+  if (input.to_template.seal_mode === "fast") throw new Error("Upgrade target is a Fast Mode template");
   if (input.from_template.template_id !== input.to_template.template_id) throw new Error("Upgrade target must belong to the same template family");
   if (!input.artifact.present) throw new Error("Form artifact is missing");
   if (input.artifact.payload_version !== "2026-01") throw new Error("Form artifact payload metadata is not verified");
@@ -158,8 +159,8 @@ export class UpgradeAllWorkflow extends WorkflowEntrypoint<Env, UpgradeAllParams
 
     const { brand_ids } = await step.do("collect_upgrade", LOCAL_STEP_RETRY_CONFIG, async () => {
       const [fromTemplate, toTemplate, artifact] = await Promise.all([
-        db.prepare("SELECT template_id, status FROM template_versions WHERE template_version_id = ?").bind(params.from_template_version_id).first<UpgradeTemplate>(),
-        db.prepare("SELECT template_id, status FROM template_versions WHERE template_version_id = ?").bind(params.to_template_version_id).first<UpgradeTemplate>(),
+        db.prepare("SELECT template_id, status, seal_mode FROM template_versions WHERE template_version_id = ?").bind(params.from_template_version_id).first<UpgradeTemplate>(),
+        db.prepare("SELECT template_id, status, seal_mode FROM template_versions WHERE template_version_id = ?").bind(params.to_template_version_id).first<UpgradeTemplate>(),
         db.prepare("SELECT r2_key, payload_version, bundle_form_version FROM form_artifacts WHERE form_artifact_id = ?").bind(params.form_artifact_id).first<{ r2_key: string | null; payload_version: string | null; bundle_form_version: string | null }>(),
       ]);
       // Missing rows and an invalid selection answer the same on every attempt: NonRetryableError. A D1 error stays retryable.
@@ -195,7 +196,7 @@ export class UpgradeAllWorkflow extends WorkflowEntrypoint<Env, UpgradeAllParams
           `INSERT OR IGNORE INTO brand_revisions (revision_id, brand_id, revision, template_version_id, form_artifact_id, config_json, created_by, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(revision_id, brand_id, current.revision + 1, params.to_template_version_id, params.form_artifact_id,
-          withThemeVars(withTextDefaults(current.config_json, target?.text_defaults_json ?? null), target?.theme_vars_json ?? null), params.started_by, now).run();
+          withThemeVars(withTextDefaults(withoutDirectForm(current.config_json), target?.text_defaults_json ?? null), target?.theme_vars_json ?? null), params.started_by, now).run();
         entries.push({ brand_id, revision_id });
       }
       return { revision_map: Object.fromEntries(entries.map((entry) => [entry.brand_id, entry.revision_id])) };

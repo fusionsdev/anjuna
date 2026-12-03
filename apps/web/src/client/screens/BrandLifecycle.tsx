@@ -16,6 +16,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { Toast } from "../components/Toast";
 import { flowGateLabel, operationLabel, statusBadgeTone, statusLabel } from "../labels";
 import { DuplicateDialog } from "../wizard/DuplicateDialog";
+import { FastInstall } from "./FastInstall";
 import { EmptyState } from "../components/EmptyState";
 import { finalUrl, siteUrl } from "../final-url";
 import { isPlainLeftClick, navigate, routePath } from "../router";
@@ -160,6 +161,7 @@ export function BrandLifecycle({ me, wizardRequest = 0, wizardRoute = false, rou
   onChip?: (chip: BrandChip) => void;
   onCountsChanged?: () => void;
 }) {
+  const [fastOpen, setFastOpen] = useState(false);
   const [wizard, setWizard] = useState<{ brandId?: string; initialStep?: number } | null>(null);
   const [duplicateOf, setDuplicateOf] = useState<LifecycleBrandSummary | null>(null);
   const [brands, setBrands] = useState<LifecycleBrandSummary[]>([]);
@@ -952,6 +954,7 @@ export function BrandLifecycle({ me, wizardRequest = 0, wizardRoute = false, rou
         <div className="seg" role="group" aria-label="ช่วงเวลา">{BRAND_PERIODS.map(([key, label]) => <button key={key} type="button" aria-pressed={period === key} onClick={() => setPeriod(key)}>{label}</button>)}</div>
         <CsvButton page="brands" columns={csvColumns} rows={csvRows} />
         <button className="btn" onClick={() => { setError(null); setRefresh((value) => value + 1); }}>รีเฟรช</button>
+        {owner && <button className="btn" onClick={() => setFastOpen(true)}>Fast Mode</button>}
         <button className="btn pri" onClick={() => (onNewBrand ? onNewBrand() : setWizard({}))}>แบรนด์ใหม่</button>
       </div>
     </div>
@@ -987,6 +990,7 @@ export function BrandLifecycle({ me, wizardRequest = 0, wizardRoute = false, rou
             : <section className="panel brand-side"><p className="muted">เลือกแบรนด์จากตารางเพื่อดูและแก้ไข</p></section>}
       </div>
     </div>
+    {fastOpen && <FastInstall onClose={() => setFastOpen(false)} onStarted={(brandId) => { setFastOpen(false); setSelectedId(brandId); setRefresh((value) => value + 1); onCountsChanged?.(); onSelectBrand?.(brandId); }} onOpenBrand={(brandId) => { setFastOpen(false); setSelectedId(brandId); setRefresh((value) => value + 1); onSelectBrand?.(brandId); }} />}
     {duplicateOf && <DuplicateDialog source={duplicateOf} onClose={() => setDuplicateOf(null)} onDuplicated={(brandId) => { setDuplicateOf(null); setSelectedId(brandId); setWizard({ brandId, initialStep: 0 }); onSelectBrand?.(brandId); }} />}
     {configBrandId && configBrand && <ConfigPanel key={configBrandId} me={me} brandId={configBrandId} brandName={brands.find((brand) => brand.brand_id === configBrandId)?.name} onClose={() => setConfigBrandId(null)} onChanged={() => { void load(); onCountsChanged?.(); }} onOperationStarted={() => setRefresh((value) => value + 1)} />}
     {toast && <Toast key={toast.id} kind={toast.kind} text={toast.text} onDismiss={dismissToast} />}
@@ -1034,7 +1038,7 @@ export function LifecycleDetail({ me, brand, state, install, pendingOperation = 
   const finalUrlFieldId = useId();
   // Pause lives in core and the factory brand stays live, so a paused brand still reads live in its own row.
   const badgeStatus = paused && brand.status === "live" ? "paused" : brand.status;
-  return <section className="panel brand-side lifecycle-detail"><div className="side-head"><div><h2>{brand.hostnames[0] ?? brand.name ?? brand.brand_id}</h2><p className="muted">{brand.name && brand.name !== (brand.hostnames[0] ?? brand.name ?? brand.brand_id) && `${brand.name} · `}form <code>{brand.bundle_form_version ?? "—"}</code> · payload <code>{brand.payload_version ?? "—"}</code></p></div><StatusBadge tone={statusBadgeTone[badgeStatus] ?? "mute"} label={statusLabel[badgeStatus] ?? badgeStatus} /></div>
+  return <section className="panel brand-side lifecycle-detail"><div className="side-head"><div><h2>{brand.hostnames[0] ?? brand.name ?? brand.brand_id}</h2>{brand.seal_mode === "fast" && <span className="pill">Fast</span>}<p className="muted">{brand.name && brand.name !== (brand.hostnames[0] ?? brand.name ?? brand.brand_id) && `${brand.name} · `}form <code>{brand.bundle_form_version ?? "—"}</code> · payload <code>{brand.payload_version ?? "—"}</code></p></div><StatusBadge tone={statusBadgeTone[badgeStatus] ?? "mute"} label={statusLabel[badgeStatus] ?? badgeStatus} /></div>
     <div className="status-grid"><div><span className="muted">สถานะ lifecycle</span><strong>{statusLabel[lifecycleStatus] ?? lifecycleStatus}</strong></div><div><span className="muted">การซิงก์ runtime</span><strong>{statusLabel[state?.runtime_sync_status ?? brand.runtime_sync_status] ?? brand.runtime_sync_status}</strong></div></div>
     {adkit && me.role === "owner" && <section className="section" aria-label="ตัวเลขโฆษณา"><h3>ตัวเลขโฆษณา · {adkit.periodLabel}</h3><div className="status-grid">
       <div><span className="muted">ค่าโฆษณา</span><strong><SpendText text={adkit.spendText} estimated={adkit.spendEstimated === true} /></strong></div>

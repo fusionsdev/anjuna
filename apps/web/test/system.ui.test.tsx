@@ -11,7 +11,7 @@ const employee = { id: "staff", email: "staff@example.test", role: "employee" as
 
 const version = (id: string, templateId: string, archived = false): TemplateVersionSummary => ({
   template_version_id: id, template_id: templateId, name: templateId, version: 1, status: "approved", submitted_by_label: null,
-  created_at: "2026-11-01T00:00:00.000Z", sealed_at: null, thumbnail_url: null, brands_using: 0, archived, category_id: null, was_approved: true, similarity_fail_count: 0,
+  created_at: "2026-11-01T00:00:00.000Z", sealed_at: null, thumbnail_url: null, brands_using: 0, archived, category_id: null, was_approved: true, similarity_fail_count: 0, seal_mode: "reviewed",
 });
 const key = (id: string, revoked: boolean) => ({
   key_id: id, label: id, secret: null, created_by: "owner", created_at: "2026-11-01T00:00:00.000Z", last_used_at: null, revoked_at: revoked ? "2026-11-02T00:00:00.000Z" : null,

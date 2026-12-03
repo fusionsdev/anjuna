@@ -20,6 +20,7 @@ export const FACTORY_DB_MIGRATIONS = [
   "0013_template_categories.sql",
   "0014_api_keys.sql",
   "0015_notify_settings_keys.sql",
+  "0016_fast_seal.sql",
 ] as const;
 
 export const TEMPLATE_FRAMEWORKS = ["astro", "next_export", "react_spa"] as const;
@@ -27,6 +28,9 @@ export type TemplateFramework = (typeof TEMPLATE_FRAMEWORKS)[number];
 
 export const TEMPLATE_VERSION_STATUSES = ["draft", "certifying", "certified", "rejected", "sealed"] as const;
 export type TemplateVersionStatus = (typeof TEMPLATE_VERSION_STATUSES)[number];
+
+export const TEMPLATE_SEAL_MODES = ["reviewed", "fast"] as const;
+export type TemplateSealMode = (typeof TEMPLATE_SEAL_MODES)[number];
 
 export const CERTIFICATION_CHECKS = ["lint", "identity_scan", "screenshot_desktop", "screenshot_mobile"] as const;
 export type CertificationCheck = (typeof CERTIFICATION_CHECKS)[number];

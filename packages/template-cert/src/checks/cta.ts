@@ -16,7 +16,7 @@ function isFiveDigitConstraint(pattern: string | undefined, maxlength: string | 
   }
 }
 
-export const cta: Check = ({ source }) => {
+export const cta: Check = ({ source, directCta }) => {
   const issues: ReturnType<typeof err>[] = [];
   const indexBytes = source.files.get("index.html");
   if (!indexBytes) return issues;
@@ -74,6 +74,14 @@ export const cta: Check = ({ source }) => {
 
   // Enumerate the named fields inside the CTA.
   const namedFields = form.querySelectorAll("input, select, textarea");
+  if (directCta && namedFields.length === 0) {
+    const buttons = form.querySelectorAll("button");
+    // A plain submit button: an override or a disabled button would not open the form, and an empty type escapes the CTA copy.
+    const plain = buttons.length > 0 && buttons.every((el) =>
+      (!el.hasAttribute("type") || attrLower(el, "type") === "submit") &&
+      !["disabled", "form", "formaction", "formmethod", "formtarget", "formenctype", "name"].some((name) => el.hasAttribute(name)));
+    if (plain) return issues;
+  }
   const names = new Set<string>();
   const missingName: string[] = [];
   for (const el of namedFields) {

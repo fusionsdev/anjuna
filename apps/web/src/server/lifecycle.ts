@@ -13,6 +13,7 @@ import {
   isBrandClean,
   withTextDefaults,
   withThemeVars,
+  withoutDirectForm,
   LifecycleBrandSummary,
   SealedTemplatesResponse,
   TemplateThemeVars,
@@ -35,7 +36,7 @@ import { callCore } from "./core.js";
 import { checklistSteps, drainRouteRow, smokeFinalUrlRow, smokeFinalUrlRows, smokeFinalUrlStatement } from "./drain-route-checklist.js";
 import { draftIssues, generateBrand } from "./generate.js";
 import { authorizePanel } from "./panel-roles.js";
-import { queueInstallRetry } from "./retry-install.js";
+import { notReplacedSql, queueInstallRetry } from "./retry-install.js";
 import { asTimestamp } from "./timestamps.js";
 import { latestUpgrade } from "./upgrade-outcomes.js";
 
@@ -137,7 +138,11 @@ async function dispatch(
   return json(201, { install_id: installId, brand_id: brandId, status: "running", workflow: body });
 }
 
-export async function createDraft(request: Request, env: Env, ctx: AdminRequestContext): Promise<Response> {
+/** A fast-sealed version serves Fast Mode brands only (seal_mode, migration 0016). */
+const fastOnly = () => json(422, { error: "template_fast_only", message: "This template version serves Fast Mode brands only" });
+
+/** opts.fast is set by the Fast Mode route alone; no request body reaches it. */
+export async function createDraft(request: Request, env: Env, ctx: AdminRequestContext, opts: { fast?: boolean } = {}): Promise<Response> {
   const parsed = Draft.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return json(422, { error: "invalid", issues: parsed.error.issues });
   const { domain, keyword_default, template_version_id, profile } = parsed.data;
@@ -149,9 +154,10 @@ export async function createDraft(request: Request, env: Env, ctx: AdminRequestC
   }
   const defaults = tenantDefaults(env);
   if (!defaults) return json(503, { error: "tenant_configuration_missing", message: "Tenant runtime defaults are not configured" });
-  const template = await env.FACTORY.prepare(`SELECT template_version_id, text_defaults_json, ${effectiveThemeVarsSql("template_versions")} AS theme_vars_json FROM template_versions WHERE template_version_id = ?1 AND status = 'sealed'`)
-    .bind(template_version_id).first<{ template_version_id: string; text_defaults_json: string | null; theme_vars_json: string | null }>();
+  const template = await env.FACTORY.prepare(`SELECT template_version_id, seal_mode, text_defaults_json, ${effectiveThemeVarsSql("template_versions")} AS theme_vars_json FROM template_versions WHERE template_version_id = ?1 AND status = 'sealed'`)
+    .bind(template_version_id).first<{ template_version_id: string; seal_mode: string; text_defaults_json: string | null; theme_vars_json: string | null }>();
   if (!template) return json(422, { error: "template_not_sealed" });
+  if (template.seal_mode === "fast" && !opts.fast) return fastOnly();
   const artifact = await env.FACTORY.prepare(`SELECT form_artifact_id, bundle_form_version, payload_version FROM form_artifacts WHERE ${COMPATIBLE_FORM} ORDER BY created_at DESC, form_artifact_id DESC LIMIT 1`).bind(defaults.payload_version).first<{ form_artifact_id: string; bundle_form_version: string; payload_version: string }>();
   if (!artifact) return json(422, { error: "compatible_form_artifact_missing" });
   const existing = await env.FACTORY.prepare("SELECT brand_id FROM brands WHERE domain = ?1").bind(domain).first();
@@ -159,7 +165,7 @@ export async function createDraft(request: Request, env: Env, ctx: AdminRequestC
   const brandId = `brand_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
   const revisionId = `${brandId}_rev_1`;
   const now = new Date().toISOString();
-  const config = withThemeVars(withTextDefaults(JSON.stringify({ keyword_default, ...(profile ? { profile } : {}) }), template.text_defaults_json), template.theme_vars_json);
+  const config = withThemeVars(withTextDefaults(JSON.stringify({ keyword_default, ...(opts.fast ? { direct_form: true } : {}), ...(profile ? { profile } : {}) }), template.text_defaults_json), template.theme_vars_json);
   try { await env.FACTORY.batch([
     env.FACTORY.prepare("INSERT INTO brands (brand_id,name,account,domain,keyword_default,status,created_by,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,'draft',?6,?7,?7)").bind(brandId, name, defaults.account, domain, keyword_default, ctx.actor_id, now),
     env.FACTORY.prepare("INSERT INTO brand_revisions (revision_id,brand_id,revision,template_version_id,form_artifact_id,config_json,created_by,created_at) VALUES (?1,?2,1,?3,?4,?5,?6,?7)").bind(revisionId, brandId, template_version_id, artifact.form_artifact_id, config, ctx.actor_id, now),
@@ -175,7 +181,8 @@ export async function createDraft(request: Request, env: Env, ctx: AdminRequestC
 // changed, since the read is left untouched. ?1 brand, ?2 revision, ?3 its template version, ?4 its config_json as read.
 const DRAFT_EDIT_GATE = `EXISTS (
     SELECT 1 FROM brands b JOIN brand_revisions r ON r.brand_id = b.brand_id
-    WHERE b.brand_id = ?1 AND b.status IN ('draft','failed') AND r.revision_id = ?2 AND r.template_version_id = ?3 AND r.config_json = ?4)
+    WHERE b.brand_id = ?1 AND b.status IN ('draft','failed') AND r.revision_id = ?2 AND r.template_version_id = ?3 AND r.config_json = ?4
+      AND r.revision = (SELECT MAX(l.revision) FROM brand_revisions l WHERE l.brand_id = ?1))
   AND NOT EXISTS (SELECT 1 FROM installs WHERE brand_id = ?1 AND kind IN ('install','rollback','upgrade') AND status IN ('queued','running'))`;
 const PROFILE_GROUPS = ["contact", "disclosures", "copy", "ads", "theme"] as const;
 
@@ -210,11 +217,12 @@ export async function updateDraft(request: Request, env: Env, ctx: AdminRequestC
   let templateVersionId = revision.template_version_id;
   const templateChanged = body.template_version_id !== undefined && body.template_version_id !== revision.template_version_id;
   if (templateChanged) {
-    const template = await env.FACTORY.prepare(`SELECT template_version_id, text_defaults_json, ${effectiveThemeVarsSql("template_versions")} AS theme_vars_json FROM template_versions WHERE template_version_id = ?1 AND status = 'sealed'`)
-      .bind(body.template_version_id).first<{ template_version_id: string; text_defaults_json: string | null; theme_vars_json: string | null }>();
+    const template = await env.FACTORY.prepare(`SELECT template_version_id, seal_mode, text_defaults_json, ${effectiveThemeVarsSql("template_versions")} AS theme_vars_json FROM template_versions WHERE template_version_id = ?1 AND status = 'sealed'`)
+      .bind(body.template_version_id).first<{ template_version_id: string; seal_mode: string; text_defaults_json: string | null; theme_vars_json: string | null }>();
     if (!template) return json(422, { error: "template_not_sealed" });
+    if (template.seal_mode === "fast") return fastOnly();
     templateVersionId = template.template_version_id;
-    config = JSON.parse(withThemeVars(withTextDefaults(JSON.stringify(config), template.text_defaults_json), template.theme_vars_json)) as Record<string, unknown>;
+    config = JSON.parse(withThemeVars(withTextDefaults(withoutDirectForm(JSON.stringify(config)), template.text_defaults_json), template.theme_vars_json)) as Record<string, unknown>;
   }
   if (body.keyword_default !== undefined) config.keyword_default = body.keyword_default;
   const before = storedProfile(revision.config_json);
@@ -256,19 +264,23 @@ export async function updateDraft(request: Request, env: Env, ctx: AdminRequestC
   } satisfies UpdateBrandDraftResponse);
 }
 
-async function startInstall(request: Request, env: Env, ctx: AdminRequestContext, brandId: string): Promise<Response> {
+export async function startInstall(request: Request, env: Env, ctx: AdminRequestContext, brandId: string): Promise<Response> {
   const brand = await env.FACTORY.prepare("SELECT brand_id,status,current_revision_id FROM brands WHERE brand_id = ?1").bind(brandId).first<{ brand_id: string; status: string; current_revision_id: string | null }>();
   if (!brand) return json(404, { error: "not_found", resource: "brand" });
   if (brand.status !== "draft" && brand.status !== "failed") return json(409, { error: "conflict", message: "Only draft or failed brands can be installed" });
   const body = await request.json().catch(() => ({})) as { revision_id?: string };
-  const revision = await env.FACTORY.prepare("SELECT revision_id FROM brand_revisions WHERE revision_id = ?1 AND brand_id = ?2").bind(body.revision_id ?? `${brandId}_rev_1`, brandId).first<{ revision_id: string }>();
+  // A never-live brand installs its latest draft revision: Fast Mode adds one when the owner replaces the ZIP of a failed install.
+  const revision = body.revision_id === undefined && brand.current_revision_id === null
+    ? await env.FACTORY.prepare("SELECT revision_id FROM brand_revisions WHERE brand_id = ?1 AND revision_id = brand_id || '_rev_' || revision ORDER BY revision DESC LIMIT 1").bind(brandId).first<{ revision_id: string }>()
+    : await env.FACTORY.prepare("SELECT revision_id FROM brand_revisions WHERE revision_id = ?1 AND brand_id = ?2").bind(body.revision_id ?? `${brandId}_rev_1`, brandId).first<{ revision_id: string }>();
   if (!revision) return json(422, { error: "revision_missing" });
   const installId = `ins_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
   const now = new Date().toISOString();
   const claim = await env.FACTORY.prepare(`INSERT INTO installs
     (install_id,brand_id,kind,status,from_revision_id,to_revision_id,started_by,started_role,started_at)
     SELECT ?1,?2,'install','queued',?3,?4,?5,?6,?7
-    WHERE EXISTS (SELECT 1 FROM brands WHERE brand_id = ?2 AND status IN ('draft','failed'))
+    WHERE EXISTS (SELECT 1 FROM brands b WHERE b.brand_id = ?2 AND b.status IN ('draft','failed')
+      AND (b.current_revision_id IS NOT NULL OR ${notReplacedSql("?2", "?4")}))
     AND NOT EXISTS (
       SELECT 1 FROM installs
       WHERE brand_id = ?2 AND kind IN ('install','rollback','upgrade') AND status IN ('queued','running')
@@ -355,15 +367,16 @@ async function redeploy(request: Request, env: Env, ctx: AdminRequestContext, br
   let newConfig: string | null = null;
   let readConfig: string | null = null;
   if (templateVersionId) {
-    const template = await env.FACTORY.prepare(`SELECT template_version_id, text_defaults_json, ${effectiveThemeVarsSql("template_versions")} AS theme_vars_json FROM template_versions WHERE template_version_id = ?1 AND status = 'sealed'`)
-      .bind(templateVersionId).first<{ template_version_id: string; text_defaults_json: string | null; theme_vars_json: string | null }>();
+    const template = await env.FACTORY.prepare(`SELECT template_version_id, seal_mode, text_defaults_json, ${effectiveThemeVarsSql("template_versions")} AS theme_vars_json FROM template_versions WHERE template_version_id = ?1 AND status = 'sealed'`)
+      .bind(templateVersionId).first<{ template_version_id: string; seal_mode: string; text_defaults_json: string | null; theme_vars_json: string | null }>();
     if (!template) return json(422, { error: "template_not_sealed" });
     const current = await env.FACTORY.prepare("SELECT r.template_version_id, r.config_json FROM brand_revisions r WHERE r.revision_id = ?1")
       .bind(brand.current_revision_id).first<{ template_version_id: string; config_json: string }>();
     if (!current) return json(422, { error: "revision_missing" });
     if (current.template_version_id === templateVersionId) return json(422, { error: "template_unchanged", message: "The brand already runs this template version" });
+    if (template.seal_mode === "fast") return fastOnly();
     readConfig = current.config_json;
-    newConfig = withThemeVars(withTextDefaults(current.config_json, template.text_defaults_json), template.theme_vars_json);
+    newConfig = withThemeVars(withTextDefaults(withoutDirectForm(current.config_json), template.text_defaults_json), template.theme_vars_json);
   } else {
     // Any other redeploy re-reads the effective map of the current template version, so a map the owner backfilled
     // since the last install reaches the brand. Parsed values are compared, not text: an unchanged map leaves both null
@@ -460,17 +473,18 @@ export async function wizardRedeploy(request: Request, env: Env, ctx: AdminReque
   // Every redeploy bakes the effective theme map of its template version; a new version also brings its text defaults.
   const templateVersionId = parsed.data.template_version_id ?? current.template_version_id;
   const templateChanged = templateVersionId !== current.template_version_id;
-  const template = await env.FACTORY.prepare(`SELECT text_defaults_json, ${effectiveThemeVarsSql("template_versions")} AS theme_vars_json FROM template_versions WHERE template_version_id = ?1 AND status = 'sealed'`)
-    .bind(templateVersionId).first<{ text_defaults_json: string | null; theme_vars_json: string | null }>();
+  const template = await env.FACTORY.prepare(`SELECT seal_mode, text_defaults_json, ${effectiveThemeVarsSql("template_versions")} AS theme_vars_json FROM template_versions WHERE template_version_id = ?1 AND status = 'sealed'`)
+    .bind(templateVersionId).first<{ seal_mode: string; text_defaults_json: string | null; theme_vars_json: string | null }>();
   if (!template) return json(422, { error: "template_not_sealed" });
-  const baked = templateChanged ? withTextDefaults(current.config_json, template.text_defaults_json) : current.config_json;
+  if (template.seal_mode === "fast" && templateChanged) return fastOnly();
+  const baked = templateChanged ? withTextDefaults(withoutDirectForm(current.config_json), template.text_defaults_json) : current.config_json;
   const config = JSON.parse(withThemeVars(baked, template.theme_vars_json)) as Record<string, unknown>;
   const before = storedProfile(current.config_json);
   // The conversion-action job and the ad routing read tracking on first install only, so a redeploy may not change it.
   if (parsed.data.profile !== undefined && !sameAds(parsed.data.profile.ads, before?.ads)) return json(409, { error: "live_locked", field: "ads", message: LIVE_TRACKING_LOCKED });
   if (parsed.data.profile !== undefined) config.profile = parsed.data.profile;
   const newConfig = JSON.stringify(config);
-  const issues = draftIssues({ domain: brand.domain, template_status: "sealed", keyword_default: brand.keyword_default, config_json: newConfig });
+  const issues = draftIssues({ domain: brand.domain, template_status: "sealed", seal_mode: template.seal_mode, keyword_default: brand.keyword_default, config_json: newConfig });
   if (issues.length > 0) return json(422, { error: "draft_incomplete", issues });
 
   // Key names only, as the draft edit audits them.
@@ -635,6 +649,7 @@ function withRuntimeState(row: FactoryBrandRow, runtime: ReturnType<typeof runti
     current_revision_id: row.current_revision_id,
     bundle_form_version: state?.bundle_form_version ?? row.bundle_form_version ?? null,
     payload_version: row.payload_version ?? null,
+    ...(row.seal_mode ? { seal_mode: row.seal_mode } : {}),
     newer_form: newest && newest.form_artifact_id !== row.form_artifact_id && (typeof row.form_created_at !== "string" || newest.created_at > row.form_created_at)
       ? { form_artifact_id: newest.form_artifact_id, bundle_form_version: newest.bundle_form_version } : undefined,
     runtime_sync_status: state ? (state.applied_revision_id === row.current_revision_id ? "ready" : "sync_error") : row.status === "draft" ? "queued" : "sync_error",
@@ -643,7 +658,7 @@ function withRuntimeState(row: FactoryBrandRow, runtime: ReturnType<typeof runti
 }
 
 export async function lifecycleBrandRows(env: Env, ctx: AdminRequestContext): Promise<{ brands: LifecycleBrandSummary[]; core_error: CoreListError | null }> {
-  const { results } = await env.FACTORY.prepare("SELECT b.brand_id,b.name,b.account,b.domain,b.keyword_default,b.status,b.current_revision_id,r.template_version_id,r.form_artifact_id,fa.bundle_form_version,fa.payload_version,fa.created_at AS form_created_at FROM brands b LEFT JOIN brand_revisions r ON r.revision_id=COALESCE(b.current_revision_id, (SELECT revision_id FROM brand_revisions WHERE brand_id = b.brand_id ORDER BY revision DESC LIMIT 1)) LEFT JOIN form_artifacts fa ON fa.form_artifact_id=r.form_artifact_id ORDER BY b.created_at DESC").all<FactoryBrandRow>();
+  const { results } = await env.FACTORY.prepare("SELECT b.brand_id,b.name,b.account,b.domain,b.keyword_default,b.status,b.current_revision_id,r.template_version_id,tv.seal_mode,r.form_artifact_id,fa.bundle_form_version,fa.payload_version,fa.created_at AS form_created_at FROM brands b LEFT JOIN brand_revisions r ON r.revision_id=COALESCE(b.current_revision_id, (SELECT revision_id FROM brand_revisions WHERE brand_id = b.brand_id ORDER BY revision DESC LIMIT 1)) LEFT JOIN template_versions tv ON tv.template_version_id=r.template_version_id LEFT JOIN form_artifacts fa ON fa.form_artifact_id=r.form_artifact_id ORDER BY b.created_at DESC").all<FactoryBrandRow>();
   const defaults = tenantDefaults(env);
   const newest = defaults ? await env.FACTORY.prepare(`SELECT form_artifact_id, bundle_form_version, created_at FROM form_artifacts WHERE ${COMPATIBLE_FORM} ORDER BY created_at DESC, form_artifact_id DESC LIMIT 1`).bind(defaults.payload_version).first<NewestForm>() : null;
   // spec brands (FUS-377): the newest install of every brand in one query. ROW_NUMBER with an install_id
@@ -773,7 +788,7 @@ export async function handleLifecycleRoute(request: Request, env: Env, url: URL,
   let m: RegExpMatchArray | null;
   if (path === "/api/templates/sealed" && method === "GET") {
     const g = authorizePanel("createBrand", ctx.actor_role); if (!g.ok) return forbidden(ctx.actor_role);
-    const { results } = await env.FACTORY.prepare("SELECT v.template_version_id,t.name,v.version,v.status FROM template_versions v JOIN templates t ON t.template_id=v.template_id WHERE v.status='sealed' AND t.archived_at IS NULL ORDER BY t.name,v.version DESC,v.template_version_id").all();
+    const { results } = await env.FACTORY.prepare("SELECT v.template_version_id,t.name,v.version,v.status FROM template_versions v JOIN templates t ON t.template_id=v.template_id WHERE v.status='sealed' AND v.seal_mode='reviewed' AND t.archived_at IS NULL ORDER BY t.name,v.version DESC,v.template_version_id").all();
     return json(200, SealedTemplatesResponse.parse({ templates: results }));
   }
   if (path === "/api/form-artifacts" && method === "POST") return artifactRoute(request, env, ctx, path);

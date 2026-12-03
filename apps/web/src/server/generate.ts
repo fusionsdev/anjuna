@@ -27,7 +27,7 @@ const APEX_DOMAIN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*\.)+[a-z]{2,}$/;
  * the legal pages print. Term, APR and the other loan rules are not asked: the template carries its own text and the lender
  * sets the real rate at review. Ads routing is optional: the owner can set it after go-live. Empty means the draft can install.
  */
-export function draftIssues(draft: { domain: string; template_status: string | null; keyword_default: string | null; config_json: string }): GenerateIssue[] {
+export function draftIssues(draft: { domain: string; template_status: string | null; seal_mode?: string | null; keyword_default: string | null; config_json: string }): GenerateIssue[] {
   const issues: GenerateIssue[] = [];
   if (draft.domain.startsWith("www.") || !APEX_DOMAIN.test(draft.domain)) issues.push({ field: "domain", message: "โดเมนต้องเป็น apex domain ที่ถูกต้อง (Domain must be a valid apex domain)" });
   if (draft.template_status !== "sealed") issues.push({ field: "template_version_id", message: "เทมเพลตยังไม่ถูก seal (Template version is not sealed)" });
@@ -39,6 +39,8 @@ export function draftIssues(draft: { domain: string; template_status: string | n
     issues.push({ field: "profile", message: "ข้อมูลโปรไฟล์แบรนด์ไม่ถูกต้อง (Brand profile is invalid)" });
     return issues;
   }
+  // Fast Mode does not ask for contact: the ZIP's own contact text is served.
+  if (draft.seal_mode === "fast") return issues;
   const { contact } = parsed.data;
   const required: Array<[string, unknown, string]> = [
     ["profile.contact.phone", contact?.phone, "ต้องระบุเบอร์โทรศัพท์ (Phone is required)"],
@@ -66,10 +68,10 @@ export async function generateBrand(request: Request, env: Env, ctx: AdminReques
   if (active) return json(409, { error: "lifecycle_operation_active", active_install_id: active.install_id, active_kind: active.kind, active_status: active.status });
   if (brand.status !== "draft" && brand.status !== "failed") return json(409, { error: "conflict", message: "Only draft or failed brands can be generated" });
 
-  const revision = await env.FACTORY.prepare(`SELECT r.revision_id, r.config_json, v.status AS template_status
+  const revision = await env.FACTORY.prepare(`SELECT r.revision_id, r.config_json, v.status AS template_status, v.seal_mode
     FROM brand_revisions r LEFT JOIN template_versions v ON v.template_version_id = r.template_version_id
     WHERE r.brand_id = ?1 ORDER BY r.revision DESC LIMIT 1`).bind(brandId)
-    .first<{ revision_id: string; config_json: string; template_status: string | null }>();
+    .first<{ revision_id: string; config_json: string; template_status: string | null; seal_mode: string | null }>();
   if (!revision) return json(422, { error: "revision_missing" });
   const issues = draftIssues({ domain: brand.domain, keyword_default: brand.keyword_default, ...revision });
   if (issues.length > 0) return json(422, { error: "draft_incomplete", issues });

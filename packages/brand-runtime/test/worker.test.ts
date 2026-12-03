@@ -116,6 +116,50 @@ describe("param gate", () => {
   });
 });
 
+describe("direct form (Fast Mode)", () => {
+  const bad = ["", "requested_amount=700&zip=60601", "requested_amount=750", "zip=60601", "requested_amount=750&zip=abcde"];
+  it.each(bad)("/go with %s opens the form with the ad params only and captures the click", async (query) => {
+    const { get, core } = setup({ direct_form: true });
+    const response = await get(`/go?${query}&gclid=keep&utm_source=ads`);
+    expect([response.status, response.headers.get("location")]).toEqual([302, "/request?gclid=keep&utm_source=ads"]);
+    expect(core.calls.recordClick).toHaveLength(1);
+  });
+  it("redirects to the bare form route when there is nothing to carry", async () => {
+    expect((await setup({ direct_form: true }).get("/go")).headers.get("location")).toBe("/request");
+  });
+  it.each(bad)("the form route with %s serves the brand's form without amount and ZIP", async (query) => {
+    const response = await setup({ direct_form: true }).get(`/request?${query}`);
+    expect(response.status).toBe(200);
+    const config = RuntimeConfig.parse(await cfg(response));
+    expect(config).toMatchObject({ formRoute: "/request", variant: "lite_v1" });
+    expect("amount" in config || "zip" in config).toBe(false);
+  });
+  it("keeps a valid handoff, on /go and in the form", async () => {
+    const { get } = setup({ direct_form: true });
+    expect((await get(`/go?${HANDOFF}&gclid=x`)).headers.get("location")).toBe(`/request?${HANDOFF}&gclid=x`);
+    expect(await cfg(await get(`/request?${HANDOFF}`))).toMatchObject({ amount: 750, zip: "60601" });
+  });
+  it("needs no signed handoff and asks core for none", async () => {
+    const { get, core } = setup({ direct_form: true, flow_gate_mode: "signed_cookie" });
+    expect((await get("/go")).headers.get("location")).toBe("/request");
+    expect((await get(`/go?${HANDOFF}`)).headers.get("location")).toBe(`/request?${HANDOFF}`);
+    expect((await get("/request")).status).toBe(200);
+    expect([core.calls.issueHandoff.length, core.calls.verifyHandoff.length]).toEqual([0, 0]);
+  });
+  it("serves every visitor the same bytes", async () => {
+    const { get } = setup({ direct_form: true });
+    const baseline = await (await get("/request")).text();
+    const visitors: Array<Record<string, string>> = [{ "user-agent": "AdsBot-Google" }, { referer: "https://search.example/" }, { "cf-connecting-ip": "192.0.2.1" }];
+    for (const headers of visitors) {
+      expect(await (await get("/request", { headers })).text()).toBe(baseline);
+    }
+  });
+  it("pause wins", async () => {
+    const { get } = setup({ direct_form: true, paused: true });
+    for (const path of ["/go", "/request"]) expect((await get(path)).status).toBe(503);
+  });
+});
+
 describe("signed cookie gate", () => {
   it("issues a 30 minute host-only cookie and verifies server amounts instead of query overrides", async () => {
     const { get, core } = setup({ flow_gate_mode: "signed_cookie" });

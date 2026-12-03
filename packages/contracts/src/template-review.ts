@@ -79,6 +79,8 @@ export const TemplateVersionSummary = z.strictObject({
   was_approved: z.boolean().default(false),
   /** Distinct failing similarity lines of the version's latest checks; approve is refused while it is above 0. */
   similarity_fail_count: z.number().int().nonnegative().default(0),
+  /** fast: sealed by Fast Mode without approval; it serves Fast Mode brands only. */
+  seal_mode: z.enum(["reviewed", "fast"]).default("reviewed"),
 });
 export type TemplateVersionSummary = z.infer<typeof TemplateVersionSummary>;
 

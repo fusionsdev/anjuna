@@ -59,9 +59,9 @@ const cleanText = (max: number) =>
 export const RuntimeConfig = z.strictObject({
   /** Display brand shown in the form header and consent text. Replaces V1 BRAND_BY_HOST. */
   brand: cleanText(80),
-  /** Validated handoff amount (one of the brand's buckets). */
-  amount: z.number().int().positive(),
-  zip: Zip5,
+  /** Validated handoff amount (one of the brand's buckets). Absent with zip when a Fast Mode brand opens the form directly. */
+  amount: z.number().int().positive().optional(),
+  zip: Zip5.optional(),
   /** Cleaned ad keyword, or null when the URL had none. Reported to analytics and the lead; never displayed. */
   keyword: Keyword.nullable(),
   /** The brand's own keyword (keyword_default), set only when the URL carried a keyword. Shown in the form header and tab title. */
@@ -70,7 +70,7 @@ export const RuntimeConfig = z.strictObject({
   /** A/B arm for this visitor (BR-9). A neutral slug, never a platform name. */
   variant: z.string().regex(/^[a-z0-9_-]{1,32}$/).refine(isBrandClean, "Contains a forbidden platform string"),
   proxies: ProxyPaths.optional(),
-});
+}).refine((cfg) => (cfg.amount === undefined) === (cfg.zip === undefined), "amount and zip come together");
 export type RuntimeConfig = z.infer<typeof RuntimeConfig>;
 
 /** The element the brand Worker fills and the form reads. */

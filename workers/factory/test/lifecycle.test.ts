@@ -43,6 +43,15 @@ describe("factory lifecycle preflight", () => {
     })).toMatchObject({ brand_id: "brand-a" });
   });
 
+  it("refuses a Fast Mode version as an upgrade target", () => {
+    const input = {
+      from_template_version_id: "v1", to_template_version_id: "v2", canary_brand_id: "brand-a",
+      from_template: { template_id: "t", status: "sealed" }, artifact: { present: true, payload_version: "2026-01", bundle_form_version: "form@test" },
+    };
+    expect(() => validateUpgradeSelection({ ...input, to_template: { template_id: "t", status: "sealed", seal_mode: "reviewed" } })).not.toThrow();
+    expect(() => validateUpgradeSelection({ ...input, to_template: { template_id: "t", status: "sealed", seal_mode: "fast" } })).toThrow(/Fast Mode/);
+  });
+
   it.each<any>([
     ["revision ownership", { revision: { brand_id: "brand-b" } }],
     ["unsealed template", { revision: { template_status: "draft" } }],
@@ -112,6 +121,13 @@ describe("factory lifecycle preflight", () => {
       tenant,
       runtime_state: { state: "absent", credential_account_match: true },
     })).toThrow(/tenant-owned|revision.*override/i);
+  });
+
+  it("carries direct_form from the revision into BRAND_CONFIG", () => {
+    const runtime = deriveAuthoritativeRuntime("brand-a", tenant, { r2_key: "forms/opaque.zip", payload_version: "2026-01", bundle_form_version: "form@registered" });
+    const assemble = (receipt as typeof receipt & { assembleBrandConfig: typeof import("../src/receipt").deriveTenantRuntime }).assembleBrandConfig;
+    expect(assemble({ direct_form: true }, runtime, "brand-a.example")).toMatchObject({ direct_form: true });
+    expect(assemble({}, runtime, "brand-a.example")).not.toHaveProperty("direct_form");
   });
 
   it("assembles BRAND_CONFIG with tenant runtime values winning over revision JSON", () => {
