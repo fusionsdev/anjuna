@@ -292,6 +292,7 @@ describe("role table coverage", () => {
       installBrand: "employee",
       generateBrand: "owner",
       fastInstall: "owner",
+      deleteDraft: "owner",
       setDraftTracking: "employee",
       duplicateBrand: "employee",
       upgradeAll: "owner",

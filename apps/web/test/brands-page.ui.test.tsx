@@ -140,6 +140,28 @@ describe("brands table for the Owner", () => {
     expect(await screen.findByText("Fast")).toBeTruthy();
   });
 
+  it("deletes a draft after a confirmation, owner only", async () => {
+    const draftRow = { ...lifecycleRows.find((row) => row.brand_id === "brand-al")!, status: "draft" as const, current_revision_id: null, latest_install: null };
+    routes.set("GET /api/lifecycle/brands", () => json({ brands: lifecycleRows.map((row) => (row.brand_id === "brand-al" ? draftRow : row)) }));
+    routes.set("DELETE /api/brands/brand-al/draft", () => json({ ok: true, brand_id: "brand-al" }));
+    const open = async () => {
+      await waitFor(() => expect(names()).toHaveLength(4));
+      fireEvent.click(screen.getByText("alpha.test", { selector: ".brand-table b" }));
+      return await screen.findByRole("button", { name: "ลบฉบับร่าง" }) as HTMLButtonElement;
+    };
+    const view = render(<BrandLifecycle me={owner} />);
+    const button = await open();
+    fireEvent.click(button);
+    await answerConfirm(false);
+    expect(requests.filter((r) => r.method === "DELETE")).toEqual([]);
+    fireEvent.click(button);
+    await answerConfirm(true);
+    await waitFor(() => expect(requests.filter((r) => r.method === "DELETE")).toEqual([{ method: "DELETE", path: "/api/brands/brand-al/draft" }]));
+    view.unmount();
+    render(<BrandLifecycle me={employee} />);
+    expect((await open()).disabled).toBe(true);
+  });
+
   it("hides Fast Mode from an employee", async () => {
     render(<BrandLifecycle me={employee} />);
     await waitFor(() => expect(names()).toHaveLength(4));

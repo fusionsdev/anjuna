@@ -264,6 +264,29 @@ export async function updateDraft(request: Request, env: Env, ctx: AdminRequestC
   } satisfies UpdateBrandDraftResponse);
 }
 
+/**
+ * DELETE /api/brands/:id/draft: removes a draft that no install ever touched, with its revisions, checklist and assets, and
+ * frees its domain. Every statement carries the same gate, so an install that claims the draft first leaves all rows in place.
+ * The audit row keeps what is needed to create the draft again.
+ */
+async function deleteDraft(env: Env, ctx: AdminRequestContext, brandId: string): Promise<Response> {
+  const brand = await env.FACTORY.prepare(`SELECT b.name, b.domain, b.keyword_default, b.status,
+      (SELECT r.template_version_id FROM brand_revisions r WHERE r.brand_id = b.brand_id ORDER BY r.revision DESC LIMIT 1) AS template_version_id
+    FROM brands b WHERE b.brand_id = ?1`).bind(brandId).first<{ name: string; domain: string; keyword_default: string | null; status: string; template_version_id: string | null }>();
+  if (!brand) return json(404, { error: "not_found", resource: "brand" });
+  const gate = `EXISTS (SELECT 1 FROM brands b WHERE b.brand_id = ?1 AND b.status = 'draft' AND b.current_revision_id IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM installs i WHERE i.brand_id = ?1)`;
+  const results = await env.FACTORY.batch([
+    env.FACTORY.prepare(`INSERT INTO audit_log (actor_id,actor_role,action,entity_type,entity_id,before_json,created_at)
+      SELECT ?2,?3,'brand.draft_delete','brand',?1,?4,?5 WHERE ${gate}`).bind(brandId, ctx.actor_id, ctx.actor_role, JSON.stringify(brand), new Date().toISOString()),
+    ...["brand_assets", "brand_checklist", "brand_revisions"].map((table) =>
+      env.FACTORY.prepare(`DELETE FROM ${table} WHERE brand_id = ?1 AND ${gate}`).bind(brandId)),
+    env.FACTORY.prepare(`DELETE FROM brands WHERE brand_id = ?1 AND ${gate}`).bind(brandId),
+  ]);
+  if (results.at(-1)!.meta.changes !== 1) return json(409, { error: "draft_not_deletable", message: "Only a draft that was never installed can be deleted" });
+  return json(200, { ok: true, brand_id: brandId });
+}
+
 export async function startInstall(request: Request, env: Env, ctx: AdminRequestContext, brandId: string): Promise<Response> {
   const brand = await env.FACTORY.prepare("SELECT brand_id,status,current_revision_id FROM brands WHERE brand_id = ?1").bind(brandId).first<{ brand_id: string; status: string; current_revision_id: string | null }>();
   if (!brand) return json(404, { error: "not_found", resource: "brand" });
@@ -801,6 +824,11 @@ export async function handleLifecycleRoute(request: Request, env: Env, url: URL,
     const g = authorizePanel("createBrand", ctx.actor_role); if (!g.ok) return forbidden(ctx.actor_role);
     const brandId = decodePathSegment(m[1]!); if (brandId === null) return json(400, { error: "invalid_brand_id" });
     return updateDraft(request, env, ctx, brandId);
+  }
+  if (m && method === "DELETE") {
+    const g = authorizePanel("deleteDraft", ctx.actor_role); if (!g.ok) return forbidden(ctx.actor_role);
+    const brandId = decodePathSegment(m[1]!); if (brandId === null) return json(400, { error: "invalid_brand_id" });
+    return deleteDraft(env, ctx, brandId);
   }
   if ((path === "/api/lifecycle/brands" || path === "/api/brands/lifecycle") && method === "GET") {
     const g = authorizePanel("installBrand", ctx.actor_role); if (!g.ok) return forbidden(ctx.actor_role);
