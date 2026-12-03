@@ -656,7 +656,8 @@ export function BrandLifecycle({ me, wizardRequest = 0, wizardRoute = false, rou
       await api.deleteDraft(brand.brand_id);
       showToast("ok", `ลบฉบับร่าง ${name} แล้ว`);
       setSelectedId((current) => (current === brand.brand_id ? null : current));
-      if (routeBrandId === brand.brand_id) navigate(routePath({ view: "brands", brandId: null }));
+      // Read now: the owner may have opened another brand while the request ran.
+      if (window.location.pathname === routePath({ view: "brands", brandId: brand.brand_id })) navigate(routePath({ view: "brands", brandId: null }));
       onCountsChanged?.();
     } catch (e) {
       showToast("err", e instanceof ApiError && e.body?.error === "draft_not_deletable" ? "ลบไม่ได้ ฉบับร่างนี้เริ่มติดตั้งแล้ว" : e instanceof ApiError ? e.thai : "ลบฉบับร่างไม่สำเร็จ");
