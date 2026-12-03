@@ -10,7 +10,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ScopeSubtitle } from "../components/ScopeSubtitle";
 import { scopeAlerts, scopeFunnel, scopeSpend, spendTotals } from "../home-metrics";
 import { listedInBrands } from "../task-counts";
-import { CLICK_PERIOD, DEAD_PERIOD, clickRange, clickTotals, taskRows, type TaskCategory, type TaskLevel, type TaskRow } from "../task-rows";
+import { CLICK_PERIOD, DEAD_PERIOD, clickRange, clickTotals, taskChecklists, taskRows, type TaskCategory, type TaskLevel, type TaskRow } from "../task-rows";
 import { useBrandScope } from "../useBrandScope";
 import { inApp } from "./home/shared";
 import { routePath } from "../router";
@@ -76,7 +76,7 @@ export function HomeScreen({ me, onCounted }: { me: Me; onCounted?: (count: numb
       owner,
       alerts: alerts && statesRead === "ready" ? { report: scopeAlerts(alerts, inScopeId), states, brandOfHostname: hostnameBrand(domains) } : null,
       brands: listed,
-      checklists: checklists ? checklists.brands : null,
+      checklists: checklists ? taskChecklists(checklists) : null,
       templates: templates ?? null,
       dead: dead ?? null,
       clicks: spend && funnel ? clickTotals(spend, funnel, inScopeId) : null,

@@ -87,6 +87,15 @@ describe("ระบบ page", () => {
     expect(within(card("อีเมล")).getByText("รายชื่ออีเมลของลีดที่ยินยอมรับข่าวสาร และสถานะการส่งเข้า listmonk")).toBeTruthy();
   });
 
+  it("tags the template card รออนุมัติ N in the warning tone while versions await approval (FUS-394)", async () => {
+    // v5 awaits approval; v6 also does but its template is archived, so the รออนุมัติ chip of /templates leaves it out.
+    const awaiting = (id: string, templateId: string, archived = false) => ({ ...version(id, templateId, archived), status: "awaiting_approval" as const, was_approved: false });
+    vi.mocked(api.templates).mockResolvedValue({ templates: [version("v1", "t1"), awaiting("v5", "t1"), awaiting("v6", "t4", true)], categories: [] });
+    render(<SystemScreen me={owner} onOpen={vi.fn()} />);
+    await waitFor(() => expect(tagOf("เทมเพลต")?.textContent).toBe("รออนุมัติ 1"));
+    expect(tagOf("เทมเพลต")!.className).toContain("chip-warning");
+  });
+
   it("shows the cards without tags when the status reads fail", async () => {
     for (const name of ["templates", "builderKeys", "mailing", "notifySettings"] as const) vi.mocked(api[name]).mockRejectedValue(new Error("unavailable"));
     render(<SystemScreen me={owner} onOpen={vi.fn()} />);

@@ -52,6 +52,8 @@ export function TemplatesScreen({ me, selectedId, onSelect, status, onStatus, on
   const [uploadOpen, setUploadOpen] = useState(false);
   // A refused delete keeps its reason on screen with an archive button, the safe alternative.
   const [refused, setRefused] = useState<{ templateId: string; name: string; reason: string } | null>(null);
+  // The 1-based position of the version the bulk approve is sending, while it runs.
+  const [approving, setApproving] = useState<{ at: number; total: number } | null>(null);
   const owner = me.role === "owner";
 
   const inCategory = (t: TemplateVersionSummary) => categoryFilter === "all" || t.category_id === categoryFilter;
@@ -61,6 +63,10 @@ export function TemplatesScreen({ me, selectedId, onSelect, status, onStatus, on
   const categoryCounts = new Map<string, number>();
   for (const t of live) if (t.category_id) categoryCounts.set(t.category_id, (categoryCounts.get(t.category_id) ?? 0) + 1);
   const checkedItems = (templates ?? []).filter((t) => checked.has(t.template_version_id));
+  // Under รออนุมัติ the owner approves every listed version at once. Approve refuses a version with similarity FAILs, so those are skipped.
+  const bulkShown = owner && filter === "awaiting_approval";
+  const passing = bulkShown ? visibleTemplates.filter((t) => t.similarity_fail_count === 0) : [];
+  const failing = bulkShown ? visibleTemplates.length - passing.length : 0;
 
   const load = useCallback(() => api.templates({ includeArchived: true }).then((r) => {
     setTemplates(r.templates);
@@ -93,7 +99,7 @@ export function TemplatesScreen({ me, selectedId, onSelect, status, onStatus, on
   async function approve(id: string, themeVars?: TemplateThemeVars) {
     const target = templates?.find((t) => t.template_version_id === id) ?? (detail?.template.template_version_id === id ? detail.template : null);
     const ok = await confirm({
-      title: "อนุมัติเทมเพลต (Approve template)?",
+      title: "อนุมัติเทมเพลตนี้?",
       body: target ? `${target.name} v${target.version}` : id,
       confirmLabel: "อนุมัติ (Approve)",
     });
@@ -102,13 +108,51 @@ export function TemplatesScreen({ me, selectedId, onSelect, status, onStatus, on
     setBusy(true);
     try {
       const r = await api.approveTemplate(id, themeVars);
-      setMsg({ kind: "ok", text: r.already_sealed ? "อนุมัติไว้แล้ว (Already approved)" : "อนุมัติแล้ว (Approved)" });
+      setMsg({ kind: "ok", text: r.already_sealed ? "อนุมัติไว้แล้ว (Already approved)" : "อนุมัติแล้ว" });
       onCountsChanged?.();
       await load();
       setDetail(await api.template(id));
     } catch (e) {
       setMsg({ kind: "err", text: errorText(e) });
     } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Approves the versions one by one in list order through the single approve route. The first refusal stops the run and names
+   * that version with the server's reason; the ones already approved stay approved. The list and the badges are read again after.
+   */
+  async function approveAll(targets: TemplateVersionSummary[]) {
+    if (targets.length === 0) return;
+    const names = targets.slice(0, 10).map((t) => `${t.name} v${t.version}`).join(", ");
+    const ok = await confirm({
+      title: `อนุมัติเทมเพลต ${targets.length} รายการ?`,
+      body: targets.length > 10 ? `${names} และอีก ${targets.length - 10}` : names,
+      confirmLabel: "อนุมัติ",
+    });
+    if (!ok) return;
+    setMsg(null);
+    setRefused(null);
+    setBusy(true);
+    let approved = 0;
+    let failure: string | null = null;
+    try {
+      for (const [index, t] of targets.entries()) {
+        setApproving({ at: index + 1, total: targets.length });
+        try {
+          await api.approveTemplate(t.template_version_id);
+          approved += 1;
+        } catch (e) {
+          failure = `อนุมัติแล้ว ${approved} รายการ หยุดที่ ${t.name} v${t.version}: ${errorText(e)}`;
+          break;
+        }
+      }
+      setMsg(failure ? { kind: "err", text: failure } : { kind: "ok", text: `อนุมัติแล้ว ${approved} รายการ` });
+      onCountsChanged?.();
+      await load();
+    } finally {
+      setApproving(null);
       setBusy(false);
     }
   }
@@ -247,6 +291,20 @@ export function TemplatesScreen({ me, selectedId, onSelect, status, onStatus, on
               </button>
             ))}
           </div>
+          {bulkShown && passing.length === 0 && !approving && failing > 0 && (
+            // Nothing can be approved, so the note stands alone without the button.
+            <div className="tpl-approve-all">
+              <span className="hint">{`ทุกรายการเช็กความซ้ำไม่ผ่าน (${failing} รายการ) ต้องแก้ก่อนอนุมัติ`}</span>
+            </div>
+          )}
+          {bulkShown && (passing.length > 0 || approving) && (
+            <div className="tpl-approve-all">
+              <button type="button" className="btn pri" disabled={busy} onClick={() => void approveAll(passing)}>
+                {approving ? `กำลังอนุมัติ ${approving.at}/${approving.total}` : `อนุมัติที่ผ่านทั้งหมด ${passing.length}`}
+              </button>
+              {failing > 0 && <span className="hint">{`ข้ามที่เช็กความซ้ำไม่ผ่าน ${failing} รายการ`}</span>}
+            </div>
+          )}
           <section className="tpl-card" aria-label="รายการเทมเพลต">
             {owner && checkedItems.length > 0 && (
               <BulkBar items={checkedItems} categories={categories} busy={busy} onMove={(categoryId) => void moveMany(checkedItems, categoryId)}

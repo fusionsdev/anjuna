@@ -65,7 +65,7 @@ export type SystemCard = { id: ShownView; label: string; desc: string; minRole?:
 
 /** The ระบบ page: the screens the owner does not open every day. Order follows the approved mockup. */
 export const SYSTEM_CARDS: SystemCard[] = [
-  { id: "templates", label: "เทมเพลต", desc: "เทมเพลตทั้งหมด และผลเช็กความซ้ำ ตัวที่รออนุมัติจะขึ้นที่ \"งานรอทำ\"" },
+  { id: "templates", label: "เทมเพลต", desc: "เทมเพลตทั้งหมด และผลเช็กความซ้ำ ตัวที่มีแบรนด์รอใช้จะขึ้นที่ \"งานรอทำ\"" },
   { id: "adkit-terminal", label: "AdKit Terminal", desc: "สั่งงาน AdKit โดยตรง ใช้ตอนที่หน้าอื่นทำไม่ได้", minRole: PANEL_ROLE_TABLE.useTerminal, tag: "เจ้าของ" },
   { id: "mailing", label: "อีเมล", desc: "รายชื่ออีเมลของลีดที่ยินยอมรับข่าวสาร และสถานะการส่งเข้า listmonk" },
   { id: "builder-keys", label: "คีย์ Builder", desc: "คีย์ที่ให้เครื่องมือข้างนอกส่งเทมเพลตเข้ามา" },
