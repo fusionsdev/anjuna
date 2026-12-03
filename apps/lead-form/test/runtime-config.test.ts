@@ -57,4 +57,10 @@ describe("runtime config (BR-5)", () => {
     document.head.innerHTML = "";
     expect(readRuntimeConfig(document)).toEqual({});
   });
+
+  it("keeps the brand and route of a config without amount and ZIP (Fast Mode direct form)", () => {
+    const cfg = parseRuntimeConfig({ brand: "Fast Brand", keyword: null, formRoute: "/request", variant: "lite_v1" });
+    expect(cfg).toMatchObject({ brand: "Fast Brand", formRoute: "/request", variant: "lite_v1" });
+    expect("amount" in cfg || "zip" in cfg).toBe(false);
+  });
 });

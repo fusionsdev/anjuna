@@ -19,5 +19,6 @@ export function scanBrandFile(input: BrandScanInput): string[] {
     source: { label: input.name, files: new Map([[input.name, input.bytes]]) },
     denyDomains: [...input.denyDomains],
     denyIdentifiers: [...input.denyIdentifiers],
+    directCta: false,
   }).map((issue) => issue.en);
 }

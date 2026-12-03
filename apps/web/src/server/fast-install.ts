@@ -60,7 +60,7 @@ async function addReplacement(env: Env, ctx: AdminRequestContext, brand: Existin
   // Text defaults and theme map belong to the old ZIP.
   for (const key of ["profile", "text_defaults", "theme_vars"]) delete stored[key];
   const profile = replacedProfile(brand.config_json, fields.contact);
-  const base = JSON.stringify({ ...stored, keyword_default: fields.keyword_default, ...(profile ? { profile } : {}) });
+  const base = JSON.stringify({ ...stored, direct_form: true, keyword_default: fields.keyword_default, ...(profile ? { profile } : {}) });
   const config = withThemeVars(withTextDefaults(base, template.text_defaults_json), template.theme_vars_json);
   const revision = brand.revision + 1;
   const revisionId = `${brand.brand_id}_rev_${revision}`;

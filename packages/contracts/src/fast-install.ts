@@ -26,5 +26,13 @@ export const FastSealResult = z.strictObject({
 });
 export type FastSealResult = z.infer<typeof FastSealResult>;
 
+/** A revision config without the Fast Mode flag: a brand that moves to a reviewed template gets the flow gate back. */
+export function withoutDirectForm(configJson: string): string {
+  const config = JSON.parse(configJson) as Record<string, unknown>;
+  if (!("direct_form" in config)) return configJson;
+  delete config.direct_form;
+  return JSON.stringify(config);
+}
+
 export const FastInstallResponse = z.strictObject({ brand_id: z.string().min(1), install_id: z.string().min(1) });
 export type FastInstallResponse = z.infer<typeof FastInstallResponse>;

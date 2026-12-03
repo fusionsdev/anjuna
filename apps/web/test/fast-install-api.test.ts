@@ -95,7 +95,7 @@ describe("POST /api/brands/fast-install", () => {
     expect(dispatched).toEqual([expect.objectContaining({ install_id, brand_id, revision_id: `${brand_id}_rev_1` })]);
     const revision = (await env.FACTORY.prepare("SELECT template_version_id, config_json FROM brand_revisions WHERE brand_id = ?1").bind(brand_id).first<{ template_version_id: string; config_json: string }>())!;
     expect(revision.template_version_id).toBe(FAST);
-    expect(JSON.parse(revision.config_json)).toMatchObject({ keyword_default: "Loan Options", text_defaults: { title: `Title ${FAST}` } });
+    expect(JSON.parse(revision.config_json)).toMatchObject({ keyword_default: "Loan Options", direct_form: true, text_defaults: { title: `Title ${FAST}` } });
     expect(JSON.parse(revision.config_json).profile).toBeUndefined();
   });
 
@@ -167,7 +167,7 @@ describe("POST /api/brands/fast-install", () => {
     expect(dispatched[1]).toMatchObject({ revision_id: `${first.brand_id}_rev_2` });
     const { results } = await env.FACTORY.prepare("SELECT revision, template_version_id, config_json FROM brand_revisions WHERE brand_id = ?1 ORDER BY revision").bind(first.brand_id).all<{ revision: number; template_version_id: string; config_json: string }>();
     expect(results.map((r) => r.template_version_id)).toEqual([FAST, FAST2]);
-    expect(JSON.parse(results[1]!.config_json)).toMatchObject({ text_defaults: { title: `Title ${FAST2}` } });
+    expect(JSON.parse(results[1]!.config_json)).toMatchObject({ direct_form: true, text_defaults: { title: `Title ${FAST2}` } });
     expect(JSON.parse(results[1]!.config_json).profile).toBeUndefined();
     expect((await brandOf(name))!.name).toBe("Renamed Brand");
     await finish(first.brand_id, second.install_id, "failed");
@@ -304,6 +304,32 @@ describe("fast versions stay inside Fast Mode", () => {
     const draft = WizardDraft.parse(await (await call(`/api/wizard/drafts/${brand_id}`, { cookie: owner })).json());
     expect(draft.seal_mode).toBe("fast");
     expect((await send(`/api/brands/${brand_id}/generate`, {})).status).toBe(201);
+  });
+
+  const latestConfig = async (brandId: string) => JSON.parse((await env.FACTORY.prepare("SELECT config_json FROM brand_revisions WHERE brand_id = ?1 ORDER BY revision DESC LIMIT 1").bind(brandId).first<{ config_json: string }>())!.config_json) as Record<string, unknown>;
+  it("drops direct_form when a brand moves to a reviewed template, and keeps it otherwise", async () => {
+    const draft = await started({ domain: domain() });
+    await finish(draft.brand_id, draft.install_id, "failed");
+    expect((await send(`/api/brands/${draft.brand_id}/draft`, { name: "Kept" }, "PATCH")).status).toBe(200);
+    expect((await latestConfig(draft.brand_id)).direct_form).toBe(true);
+    expect((await send(`/api/brands/${draft.brand_id}/draft`, { template_version_id: "tv-rev" }, "PATCH")).status).toBe(200);
+    expect(await latestConfig(draft.brand_id)).not.toHaveProperty("direct_form");
+
+    const live = await started({ domain: domain() });
+    await finish(live.brand_id, live.install_id, "live");
+    expect((await send(`/api/brands/${live.brand_id}/redeploy`, { template_version_id: "tv-rev" })).status).toBe(201);
+    expect(await latestConfig(live.brand_id)).not.toHaveProperty("direct_form");
+
+    const wizard = await started({ domain: domain() });
+    await finish(wizard.brand_id, wizard.install_id, "live");
+    const contact = { phone: "+1 555 0100", address: "1 Main St, Dallas TX", email: "help@fast.example" };
+    expect((await send(`/api/brands/${wizard.brand_id}/wizard-redeploy`, { base_revision_id: `${wizard.brand_id}_rev_1`, template_version_id: "tv-rev", profile: { contact } })).status).toBe(201);
+    expect(await latestConfig(wizard.brand_id)).not.toHaveProperty("direct_form");
+  });
+
+  it("takes direct_form from no request body", async () => {
+    expect((await send("/api/brands/drafts", { domain: domain(), keyword_default: "Quick Loan", template_version_id: "tv-rev", direct_form: true })).status).toBe(422);
+    expect((await send(`/api/brands/${await reviewedDraft()}/draft`, { direct_form: true }, "PATCH")).status).toBe(422);
   });
 
   it("keeps contact required for a reviewed template", async () => {

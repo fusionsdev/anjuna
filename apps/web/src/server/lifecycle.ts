@@ -13,6 +13,7 @@ import {
   isBrandClean,
   withTextDefaults,
   withThemeVars,
+  withoutDirectForm,
   LifecycleBrandSummary,
   SealedTemplatesResponse,
   TemplateThemeVars,
@@ -164,7 +165,7 @@ export async function createDraft(request: Request, env: Env, ctx: AdminRequestC
   const brandId = `brand_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
   const revisionId = `${brandId}_rev_1`;
   const now = new Date().toISOString();
-  const config = withThemeVars(withTextDefaults(JSON.stringify({ keyword_default, ...(profile ? { profile } : {}) }), template.text_defaults_json), template.theme_vars_json);
+  const config = withThemeVars(withTextDefaults(JSON.stringify({ keyword_default, ...(opts.fast ? { direct_form: true } : {}), ...(profile ? { profile } : {}) }), template.text_defaults_json), template.theme_vars_json);
   try { await env.FACTORY.batch([
     env.FACTORY.prepare("INSERT INTO brands (brand_id,name,account,domain,keyword_default,status,created_by,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,'draft',?6,?7,?7)").bind(brandId, name, defaults.account, domain, keyword_default, ctx.actor_id, now),
     env.FACTORY.prepare("INSERT INTO brand_revisions (revision_id,brand_id,revision,template_version_id,form_artifact_id,config_json,created_by,created_at) VALUES (?1,?2,1,?3,?4,?5,?6,?7)").bind(revisionId, brandId, template_version_id, artifact.form_artifact_id, config, ctx.actor_id, now),
@@ -221,7 +222,7 @@ export async function updateDraft(request: Request, env: Env, ctx: AdminRequestC
     if (!template) return json(422, { error: "template_not_sealed" });
     if (template.seal_mode === "fast") return fastOnly();
     templateVersionId = template.template_version_id;
-    config = JSON.parse(withThemeVars(withTextDefaults(JSON.stringify(config), template.text_defaults_json), template.theme_vars_json)) as Record<string, unknown>;
+    config = JSON.parse(withThemeVars(withTextDefaults(withoutDirectForm(JSON.stringify(config)), template.text_defaults_json), template.theme_vars_json)) as Record<string, unknown>;
   }
   if (body.keyword_default !== undefined) config.keyword_default = body.keyword_default;
   const before = storedProfile(revision.config_json);
@@ -375,7 +376,7 @@ async function redeploy(request: Request, env: Env, ctx: AdminRequestContext, br
     if (current.template_version_id === templateVersionId) return json(422, { error: "template_unchanged", message: "The brand already runs this template version" });
     if (template.seal_mode === "fast") return fastOnly();
     readConfig = current.config_json;
-    newConfig = withThemeVars(withTextDefaults(current.config_json, template.text_defaults_json), template.theme_vars_json);
+    newConfig = withThemeVars(withTextDefaults(withoutDirectForm(current.config_json), template.text_defaults_json), template.theme_vars_json);
   } else {
     // Any other redeploy re-reads the effective map of the current template version, so a map the owner backfilled
     // since the last install reaches the brand. Parsed values are compared, not text: an unchanged map leaves both null
@@ -476,7 +477,7 @@ export async function wizardRedeploy(request: Request, env: Env, ctx: AdminReque
     .bind(templateVersionId).first<{ seal_mode: string; text_defaults_json: string | null; theme_vars_json: string | null }>();
   if (!template) return json(422, { error: "template_not_sealed" });
   if (template.seal_mode === "fast" && templateChanged) return fastOnly();
-  const baked = templateChanged ? withTextDefaults(current.config_json, template.text_defaults_json) : current.config_json;
+  const baked = templateChanged ? withTextDefaults(withoutDirectForm(current.config_json), template.text_defaults_json) : current.config_json;
   const config = JSON.parse(withThemeVars(baked, template.theme_vars_json)) as Record<string, unknown>;
   const before = storedProfile(current.config_json);
   // The conversion-action job and the ad routing read tracking on first install only, so a redeploy may not change it.

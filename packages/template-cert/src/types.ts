@@ -61,6 +61,8 @@ export interface LoadFailure {
 export interface CheckerOptions {
   /** Domains the template must not mention (other brands). Lowercased hostnames preferred. */
   denyDomains?: readonly string[];
+  /** Fast Mode: accept a CTA form with submit buttons and no fields. */
+  directCta?: boolean;
   /** Other brands' names and identifiers. */
   denyIdentifiers?: readonly string[];
   /** Human label for the report header (defaults to the input path). */

@@ -1,4 +1,4 @@
-import { withTextDefaults, withThemeVars } from "@anjuna/contracts";
+import { withTextDefaults, withThemeVars, withoutDirectForm } from "@anjuna/contracts";
 import { effectiveThemeVarsSql } from "@anjuna/factory-db";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
@@ -196,7 +196,7 @@ export class UpgradeAllWorkflow extends WorkflowEntrypoint<Env, UpgradeAllParams
           `INSERT OR IGNORE INTO brand_revisions (revision_id, brand_id, revision, template_version_id, form_artifact_id, config_json, created_by, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(revision_id, brand_id, current.revision + 1, params.to_template_version_id, params.form_artifact_id,
-          withThemeVars(withTextDefaults(current.config_json, target?.text_defaults_json ?? null), target?.theme_vars_json ?? null), params.started_by, now).run();
+          withThemeVars(withTextDefaults(withoutDirectForm(current.config_json), target?.text_defaults_json ?? null), target?.theme_vars_json ?? null), params.started_by, now).run();
         entries.push({ brand_id, revision_id });
       }
       return { revision_map: Object.fromEntries(entries.map((entry) => [entry.brand_id, entry.revision_id])) };

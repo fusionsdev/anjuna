@@ -123,6 +123,13 @@ describe("factory lifecycle preflight", () => {
     })).toThrow(/tenant-owned|revision.*override/i);
   });
 
+  it("carries direct_form from the revision into BRAND_CONFIG", () => {
+    const runtime = deriveAuthoritativeRuntime("brand-a", tenant, { r2_key: "forms/opaque.zip", payload_version: "2026-01", bundle_form_version: "form@registered" });
+    const assemble = (receipt as typeof receipt & { assembleBrandConfig: typeof import("../src/receipt").deriveTenantRuntime }).assembleBrandConfig;
+    expect(assemble({ direct_form: true }, runtime, "brand-a.example")).toMatchObject({ direct_form: true });
+    expect(assemble({}, runtime, "brand-a.example")).not.toHaveProperty("direct_form");
+  });
+
   it("assembles BRAND_CONFIG with tenant runtime values winning over revision JSON", () => {
     const assembleBrandConfig = (receipt as typeof receipt & { assembleBrandConfig: typeof import("../src/receipt").deriveTenantRuntime }).assembleBrandConfig;
     expect(assembleBrandConfig).toBeTypeOf("function");

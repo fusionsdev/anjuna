@@ -25,6 +25,8 @@ export const BrandSettings = z.object({
     .refine((route) => route !== "/apply" && !route.startsWith("/apply/"), "Form route collides with the application page"),
   amount_buckets: AmountBuckets,
   flow_gate_mode: FlowGateMode.default("param"),
+  /** Baked into Fast Mode revisions: the form opens without a landing handoff, for every visitor. Live settings never carry it. */
+  direct_form: z.boolean().default(false),
   paused: z.boolean().default(false),
   keyword_default: z.string().nullable().default(null),
   /** Template defaults baked into the revision (factory config_json.text_defaults). Invalid values become null. */

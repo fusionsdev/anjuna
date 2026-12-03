@@ -59,7 +59,7 @@ export async function fastSealZip(env: Pick<Env, "FACTORY" | "ARTIFACTS">, input
     throw error;
   }
 
-  const report = checkTemplate(files, { otherBrands: await denyList(env, input.brand_id) });
+  const report = checkTemplate(files, { otherBrands: await denyList(env, input.brand_id), directCta: true });
   const issues = report.issues.filter((issue) => issue.severity === "error").map(toIssue);
   const warnings = report.issues.filter((issue) => issue.severity === "warning").map(toIssue);
   if (issues.length > 0) return answer("rejected", { issues, warnings });

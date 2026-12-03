@@ -66,6 +66,25 @@ describe("POST /fast-seal-zip", () => {
     expect([await count("template_versions"), await count("templates"), await r2Count()]).toEqual([0, 0, 0]);
   });
 
+  const buttonsOnly = (inner: string) => toZip(withIndex(goodSite(), (html) => html.replace(/<form class="cta"[\s\S]*?<\/form>/, `<form method="get" action="/go" data-cta>${inner}</form>`)));
+  it("accepts a CTA form with buttons only, which the normal import rejects", async () => {
+    const zip = buttonsOnly('<button type="submit">Start</button><button>Compare</button>');
+    const form = new FormData();
+    form.set("file", new Blob([new Uint8Array(zip)]), "site.zip");
+    for (const [key, value] of Object.entries({ template_id: "harbor", template_name: "Harbor", submitted_by: JSON.stringify({ key_id: null, label: "o@example.test" }), created_by: "u" })) form.set(key, value);
+    const normal = await (await handleImportRequest(new Request("https://template-mcp/submit-zip", { method: "POST", body: form }), env)).json();
+    expect(normal).toMatchObject({ status: "rejected", issues: expect.arrayContaining([expect.objectContaining({ rule: "cta" })]) });
+    expect((await seal(zip)).status).toBe("sealed");
+  });
+  it.each([
+    ["no button", ""],
+    ["a button that submits nothing", '<button type="button">Start</button>'],
+    ["only a ZIP", '<input name="zip" pattern="[0-9]{5}" maxlength="5"><button>Start</button>'],
+    ["a hidden field", '<input type="hidden" name="x" value="1"><button>Start</button>'],
+  ])("rejects a CTA form with %s", async (_name, inner) => {
+    expect(await seal(buttonsOnly(inner))).toMatchObject({ status: "rejected", issues: expect.arrayContaining([expect.objectContaining({ rule: "cta" })]) });
+  });
+
   it("asks for confirmation of warnings, stores nothing, and seals once confirmed", async () => {
     const zip = toZip(withIndex(goodSite(), (html) => html.replace("</body>", '<input name="email"></body>')));
     const first = FastSealResult.parse(await (await post(zip)).json());

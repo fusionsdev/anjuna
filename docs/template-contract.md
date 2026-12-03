@@ -155,6 +155,7 @@ Exactly one CTA form on the landing page:
 - `requested_amount` values are the canonical buckets: **350, 500, 750, 1000, 1500, 1750, 2000, 3000, 3250, 4500, 5000**. The option value is the bare number; the label may be formatted (`$1,000`). `/go` rejects any other value.
 - Do not add hidden inputs; the brand Worker appends the allowlisted ad params (`gclid`, `gbraid`, `wbraid`, `msclkid`, `utm_*`, `keyword`) itself.
 - The form must work without JavaScript (a plain HTML submit).
+- Fast Mode only: the form may hold submit buttons and no fields (`<form method="get" action="/go" data-cta><button type="submit">…</button></form>`). The form then asks for amount and ZIP. The normal import rejects it.
 
 ### 3.3 Runtime config (BR-5)
 

@@ -66,12 +66,12 @@ export function normalizeRoot(input: FileMap): NormalizedRoot {
   return { files, notes };
 }
 
-export function checkTemplate(input: FileMap, opts: { otherBrands?: OtherBrand[] } = {}): CheckReport {
+export function checkTemplate(input: FileMap, opts: { otherBrands?: OtherBrand[]; directCta?: boolean } = {}): CheckReport {
   const { files, notes } = normalizeRoot(input);
   const source: Source = { label: "template", files };
   const denyDomains = (opts.otherBrands ?? []).map((b) => b.domain);
   const denyIdentifiers = (opts.otherBrands ?? []).flatMap((b) => [b.name, ...(b.brand_id ? [b.brand_id] : [])]);
-  const result = runChecks(source, { denyDomains, denyIdentifiers });
+  const result = runChecks(source, { denyDomains, denyIdentifiers, directCta: opts.directCta });
 
   const certIssues: Issue[] = result.checks.flatMap((c) =>
     c.issues.map((i) => ({

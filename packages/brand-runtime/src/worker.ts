@@ -306,10 +306,10 @@ async function handle(request: Request, config: BrandWorkerConfig, settings: Bra
   }
   if (path === "/go") {
     const handoff = paramHandoff(url, settings);
-    if (!handoff) return gateFail(url);
-    const query = new URLSearchParams({ requested_amount: String(handoff.amount), zip: handoff.zip, ...adParams(url) });
-    const response = redirect(`${settings.formRoute}?${query}`);
-    if (settings.flow_gate_mode === "signed_cookie") {
+    if (!handoff && !settings.direct_form) return gateFail(url);
+    const query = new URLSearchParams({ ...(handoff ? { requested_amount: String(handoff.amount), zip: handoff.zip } : {}), ...adParams(url) }).toString();
+    const response = redirect(query ? `${settings.formRoute}?${query}` : settings.formRoute);
+    if (handoff && !settings.direct_form && settings.flow_gate_mode === "signed_cookie") {
       try {
         const issued = await rpc(config, "issueHandoff", { brand_id: settings.brand_id, requested_amount: handoff.amount, zip: handoff.zip });
         response.headers.append("set-cookie", cookie("_vh", issued.data.token, HANDOFF_TTL_SECONDS));
@@ -321,16 +321,16 @@ async function handle(request: Request, config: BrandWorkerConfig, settings: Bra
   }
   if (form) {
     let handoff = paramHandoff(url, settings);
-    if (settings.flow_gate_mode === "signed_cookie") {
+    if (!settings.direct_form && settings.flow_gate_mode === "signed_cookie") {
       try {
         const verified = await rpc(config, "verifyHandoff", { brand_id: settings.brand_id, token: (readCookie(request, "_vh") ?? "").slice(0, 512) });
         if (!verified.data.valid || Date.parse(verified.data.expires_at) <= Date.now() || !settings.amount_buckets.includes(verified.data.requested_amount)) return gateFail(url);
         handoff = { amount: verified.data.requested_amount, zip: verified.data.zip };
       } catch (error) { if (!fallback(config, "verifyHandoff", error)) return gateFail(url); }
     }
-    if (!handoff) return gateFail(url);
+    if (!handoff && !settings.direct_form) return gateFail(url);
     return finish(await serveHtml(url, config, "/_f/index.html", {
-      cfg: { brand: site.brand, amount: handoff.amount, zip: handoff.zip, keyword: keywordFor(url, settings), label: labelFor(url, settings),
+      cfg: { brand: site.brand, ...(handoff ? { amount: handoff.amount, zip: handoff.zip } : {}), keyword: keywordFor(url, settings), label: labelFor(url, settings),
         formRoute: settings.formRoute, variant: assignment.variant, proxies: settings.proxies },
       site: { text: site, page: "other" },
     }));

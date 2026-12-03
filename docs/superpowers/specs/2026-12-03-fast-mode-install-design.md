@@ -145,7 +145,7 @@ Component and file names, response field names, test layout, and whether the fas
 
 ## Amendment: direct to the form (2026-12-03)
 
-Status: draft, waiting for owner approval. It overrides the sections above where they differ.
+Status: approved by the owner on 2026-12-03 ("อนุมัติ ทำเลย"). It overrides the sections above where they differ.
 
 ### What the owner decided
 
@@ -172,7 +172,7 @@ Status: draft, waiting for owner approval. It overrides the sections above where
 
 ### Template rule
 
-Fast Mode accepts a CTA form with `method="get"`, `action="/go"`, `data-cta`, one or more submit buttons and no fields. A CTA with both fields stays valid. One field without the other, any other field, or a hidden input stays an error. The normal import path keeps requiring both fields.
+Fast Mode accepts a CTA form with `method="get"`, `action="/go"`, `data-cta`, one or more submit buttons and no fields. A CTA with both fields stays valid. One field without the other, or an extra field in a form without both, stays an error. An extra field beside both keeps its advisory. The normal import path keeps requiring both fields.
 
 ### Leaving Fast Mode
 

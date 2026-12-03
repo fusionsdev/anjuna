@@ -16,7 +16,7 @@ function isFiveDigitConstraint(pattern: string | undefined, maxlength: string | 
   }
 }
 
-export const cta: Check = ({ source }) => {
+export const cta: Check = ({ source, directCta }) => {
   const issues: ReturnType<typeof err>[] = [];
   const indexBytes = source.files.get("index.html");
   if (!indexBytes) return issues;
@@ -74,6 +74,7 @@ export const cta: Check = ({ source }) => {
 
   // Enumerate the named fields inside the CTA.
   const namedFields = form.querySelectorAll("input, select, textarea");
+  if (directCta && namedFields.length === 0 && form.querySelectorAll("button").some((el) => ["", "submit"].includes(attrLower(el, "type")))) return issues;
   const names = new Set<string>();
   const missingName: string[] = [];
   for (const el of namedFields) {

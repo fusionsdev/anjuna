@@ -63,6 +63,16 @@ describe("live brand settings", () => {
     expect((await get("/go?requested_amount=1750&zip=60601")).status).toBe(302);
     expect(core.calls.issueHandoff).toHaveLength(1);
   });
+  it("live settings neither set nor clear direct_form", async () => {
+    for (const direct_form of [true, false]) {
+      const { get, core } = setup({ direct_form });
+      core.settings = live();
+      expect((await get("/go")).headers.get("location")).toBe(direct_form ? "/request" : "/");
+    }
+    const { get, core } = setup();
+    core.settings = { ...live(), direct_form: true } as ReturnType<typeof live>;
+    expect((await get("/go")).headers.get("location")).toBe("/");
+  });
   it("falls back to static config when core is unreachable, times out or sends invalid settings; retries after TTL", async () => {
     const { config, core } = setup({ coreTimeoutMs: 10, keyword_default: "Static Text" });
     const worker = createBrandWorker(config);
