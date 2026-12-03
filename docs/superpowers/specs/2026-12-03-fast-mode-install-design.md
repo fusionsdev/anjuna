@@ -33,7 +33,7 @@ Everything else here is a proposal. Calls that change behavior are collected und
 - Form-only sites, sites hosted elsewhere, an embed script, or a form without a landing page.
 - Replacing the ZIP of a live Fast Mode brand from the Fast Mode screen. The existing path works: import, approve, wizard redeploy.
 - An API v1 or MCP route, URL import, or several sites in one submit.
-- Any change to the flow gate, `/go`, the lead form, Core RPC or LeadsGate handoff.
+- Any change to the lead form bundle, Core RPC or LeadsGate handoff. (The flow gate change is in the amendment below.)
 
 ## Anti-goals
 
@@ -142,3 +142,64 @@ A bad ZIP on a first install would otherwise lock the domain, because retry reus
 ## Left to the builder
 
 Component and file names, response field names, test layout, and whether the fast path shares a helper with `submitTemplate`.
+
+## Amendment: direct to the form (2026-12-03)
+
+Status: draft, waiting for owner approval. It overrides the sections above where they differ.
+
+### What the owner decided
+
+- A Fast Mode landing page asks for no amount and no ZIP. Its buttons open the form directly.
+- The switch is a flag in the revision (approach 1).
+- Smoke stays as it is: `/` still needs `data-kw` and `form[data-cta]`.
+
+### Approaches
+
+| Approach | Trade-off |
+|---|---|
+| 1. `direct_form: true` in the revision's `config_json` (picked) | No Core or D1 change; rollback restores it. Changing it needs a redeploy. |
+| 2. Third `flow_gate_mode` in Core | Switchable live. Rebuilds `brand_runtime`, because its CHECK allows two values. |
+| 3. A `/start` page in the template | No runtime change. The checker requires the CTA on the home page, and visitors get an extra page. |
+
+### Behavior
+
+- Fast Mode writes `direct_form: true` on every revision it creates. `BRAND_CONFIG` already carries revision keys to the brand Worker.
+- `/go` with a valid amount and ZIP works as today. Without both, on a direct brand, it redirects to the form route with the ad params only, and captures the click.
+- The form route without a valid handoff serves the form on a direct brand. `#cfg` has no `amount` and no `zip`. Both are omitted together.
+- A direct brand skips the `signed_cookie` check, because there is no handoff to sign. Pause still applies first.
+- Every visitor gets the same response (no cloaking). Other brands keep the gate unchanged.
+- The form needs no change or release: `apps/lead-form/src/lib/runtime-config.ts` already accepts a config without amount and ZIP, and lite_v1 step 1 asks for both. Core still requires amount, ZIP and consent on submit.
+
+### Template rule
+
+Fast Mode accepts a CTA form with `method="get"`, `action="/go"`, `data-cta`, one or more submit buttons and no fields. A CTA with both fields stays valid. One field without the other, any other field, or a hidden input stays an error. The normal import path keeps requiring both fields.
+
+### Leaving Fast Mode
+
+Moving a brand to a reviewed template (`updateDraft`, `redeploy`, `wizardRedeploy`) removes `direct_form` from the new revision, so the gate comes back. `direct_form` is never read from a request body.
+
+### Own-brand check on import
+
+A normal import rejects a ZIP that names a brand whose draft already exists, even when the ZIP is for that brand (seen with ScratchPawAdvisor v2). Fast Mode passes the brand's own id and is not affected. The normal path is out of scope here.
+
+### Constraints that change
+
+- AGENTS.md hard rule 3, BR-2 and ADR-0003 decision 6 gain one sentence: a Fast Mode brand marked `direct_form` opens the form without a landing handoff, the same for every visitor.
+- `RuntimeConfig` in `packages/contracts` makes `amount` and `zip` optional, both or neither.
+
+### Risk
+
+Bots and direct links reach the form more easily. Lead quality, the form-view count and the click to form rate of direct brands are not comparable with gated brands.
+
+### Tests
+
+- brand-runtime: `/go` and the form route with no, partial and valid params, direct and gated; ad params kept; click captured; `signed_cookie` ignored on direct; paused direct brand serves the pause page; live settings cannot set or clear the flag; same response for different user agents.
+- contracts: both or neither of amount and ZIP.
+- template-cert and template MCP: button-only CTA passes only with the Fast Mode option; partial and extra fields fail; the normal import still rejects it.
+- web: new and replacement revisions carry the flag; a move to a reviewed template drops it; a request body cannot set it.
+- factory: the rendered `BRAND_CONFIG` carries the flag.
+- lead-form: step 1 shows and the brand name is right with a config that has no amount and ZIP.
+
+### Deploy order
+
+Template MCP, the runtime bundle (`runtime/brand-runtime.js` in R2), then web. An old runtime ignores the flag, so its brand would send every visitor back to `/`. Fast Mode must not be used before the new runtime bundle is in R2.
