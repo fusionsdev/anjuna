@@ -79,6 +79,9 @@ describe("POST /fast-seal-zip", () => {
   it.each([
     ["no button", ""],
     ["a button that submits nothing", '<button type="button">Start</button>'],
+    ["a disabled button", "<button disabled>Start</button>"],
+    ["a button that opens another page", '<button formaction="/terms">Start</button>'],
+    ["an empty button type", '<button type="">Start</button>'],
     ["only a ZIP", '<input name="zip" pattern="[0-9]{5}" maxlength="5"><button>Start</button>'],
     ["a hidden field", '<input type="hidden" name="x" value="1"><button>Start</button>'],
   ])("rejects a CTA form with %s", async (_name, inner) => {

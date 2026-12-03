@@ -83,12 +83,16 @@ async function addReplacement(env: Env, ctx: AdminRequestContext, brand: Existin
 }
 
 /** Removes the revision this request added, and its brand when the request created it, unless an install took the revision. */
-async function withdraw(env: Env, ctx: AdminRequestContext, brandId: string, revisionId: string, createdBrand: boolean): Promise<void> {
+async function withdraw(env: Env, ctx: AdminRequestContext, brandId: string, revisionId: string, fields: FastInstallFields, replaced: ExistingBrand | null): Promise<void> {
   await env.FACTORY.batch([
     env.FACTORY.prepare("DELETE FROM brand_revisions WHERE revision_id = ?1 AND NOT EXISTS (SELECT 1 FROM installs WHERE to_revision_id = ?1 OR from_revision_id = ?1)").bind(revisionId),
     env.FACTORY.prepare(`INSERT INTO audit_log (actor_id,actor_role,action,entity_type,entity_id,after_json,created_at)
       SELECT ?1,?2,'brand.fast_withdraw','brand',?3,?4,?5 WHERE changes() = 1`).bind(ctx.actor_id, ctx.actor_role, brandId, JSON.stringify({ revision_id: revisionId }), new Date().toISOString()),
-    ...(createdBrand ? [env.FACTORY.prepare("DELETE FROM brands WHERE brand_id = ?1 AND status = 'draft' AND NOT EXISTS (SELECT 1 FROM brand_revisions WHERE brand_id = ?1) AND NOT EXISTS (SELECT 1 FROM installs WHERE brand_id = ?1)").bind(brandId)] : []),
+    ...(replaced
+      // The replacement renamed the brand; its old revision gets the old name and keyword back unless someone edited them since.
+      ? [env.FACTORY.prepare("UPDATE brands SET name = ?2, keyword_default = ?3 WHERE brand_id = ?1 AND name = ?4 AND keyword_default IS ?5 AND NOT EXISTS (SELECT 1 FROM brand_revisions WHERE revision_id = ?6)")
+        .bind(brandId, replaced.name, replaced.keyword_default, fields.name, fields.keyword_default, revisionId)]
+      : [env.FACTORY.prepare("DELETE FROM brands WHERE brand_id = ?1 AND status = 'draft' AND NOT EXISTS (SELECT 1 FROM brand_revisions WHERE brand_id = ?1) AND NOT EXISTS (SELECT 1 FROM installs WHERE brand_id = ?1)").bind(brandId)]),
   ]);
 }
 
@@ -173,7 +177,7 @@ async function fastInstall(request: Request, env: Env, ctx: AdminRequestContext,
   // Both rows are stored by now: the same lint again sees every brand, and a ZIP that fails it is withdrawn uninstalled.
   const recheck = await fastSeal(env, ctx, email, { file, domain: fields.domain, brand_id: brandId, confirm: true });
   if (recheck instanceof Response || recheck.template_version_id !== versionId) {
-    await withdraw(env, ctx, brandId, revisionId, !existing);
+    await withdraw(env, ctx, brandId, revisionId, fields, existing?.replace ?? null);
     if (recheck instanceof Response) return recheck;
     if (recheck.status === "rejected") return json(422, { error: "template_rejected", issues: recheck.issues, warnings: recheck.warnings });
     return json(502, { error: "fast_seal_unavailable", message: "The sealed version changed before the install" });

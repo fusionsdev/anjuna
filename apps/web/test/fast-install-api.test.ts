@@ -200,7 +200,8 @@ describe("replacement races", () => {
     const { name, brand_id } = await failedBrand();
     sealAnswer = sealed("sealed", { template_version_id: FAST2 });
     secondLint(sealed("rejected", { issues: [{ rule: "brand", message: "m", fix: "f" }] }));
-    expect((await submit({ domain: name })).status).toBe(422);
+    expect((await submit({ domain: name, name: "New Name", keyword_default: "New Keyword" })).status).toBe(422);
+    expect(await env.FACTORY.prepare("SELECT name, keyword_default FROM brands WHERE brand_id = ?1").bind(brand_id).first()).toEqual({ name: "Fast Brand", keyword_default: "Loan Options" });
     expect((await env.FACTORY.prepare("SELECT template_version_id FROM brand_revisions WHERE brand_id = ?1").bind(brand_id).all()).results).toEqual([{ template_version_id: FAST }]);
     expect(dispatched).toHaveLength(1);
   });
