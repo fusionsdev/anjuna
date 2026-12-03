@@ -32,6 +32,8 @@ export const PANEL_ROLE_TABLE = {
   generateBrand: "owner",
   /** Fast Mode: seals a ZIP without a separate approval and starts the install, so it needs the Approve and Generate roles. */
   fastInstall: "owner",
+  /** Delete a draft that was never installed; it frees the domain. */
+  deleteDraft: "owner",
   /**
    * Tracking ids on a draft (profile.ads: Google Ads account, conversion action, AdKit project, Microsoft Ads account).
    * An employee may set them before install. Raise this to "owner" and the wizard shows them read-only to an

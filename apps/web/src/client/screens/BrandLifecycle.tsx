@@ -87,7 +87,7 @@ const coreListLabel: Record<CoreListErrorCode, string> = {
  * Any other row uses brand.status, brand.latest_install?.status and recoveryRequired false. Retry and Recover need the install detail only the selected row has;
  * a brand without a form artifact keeps a disabled Install the menu hides and the handler refuses.
  */
-export type BrandActionKey = "install" | "rollback" | "redeploy" | "redeployLatest" | "recover" | "resumeWizard" | "editWizard" | "duplicate" | "retry" | "timeline" | "openSite" | "copyFinalUrl" | "runtimeConfig";
+export type BrandActionKey = "install" | "rollback" | "redeploy" | "redeployLatest" | "recover" | "resumeWizard" | "editWizard" | "deleteDraft" | "duplicate" | "retry" | "timeline" | "openSite" | "copyFinalUrl" | "runtimeConfig";
 /** disabled without a reason: the action cannot run for any role (Install without a form artifact). disabled with a reason: this role may not run it. */
 export interface BrandActionItem { key: BrandActionKey; label: string; group: "deploy" | "other"; tone?: "danger"; disabled?: boolean; reason?: string }
 const ownerOnlyReason: Partial<Record<BrandActionKey, string>> = {
@@ -96,6 +96,7 @@ const ownerOnlyReason: Partial<Record<BrandActionKey, string>> = {
   redeployLatest: "เฉพาะเจ้าของติดตั้งแบรนด์ใหม่ได้",
   recover: "เฉพาะเจ้าของกู้คืนได้",
   editWizard: "เฉพาะเจ้าของติดตั้งแบรนด์ใหม่ได้",
+  deleteDraft: "เฉพาะเจ้าของลบฉบับร่างได้",
 };
 export interface BrandActionGating {
   brand: LifecycleBrandSummary;
@@ -108,6 +109,7 @@ export interface BrandActionGating {
   hasRedeployLatest?: boolean;
   hasResumeWizard?: boolean;
   hasDuplicate?: boolean;
+  hasDeleteDraft?: boolean;
   hasRetryTarget?: boolean;
   hasCopy?: boolean;
 }
@@ -132,6 +134,8 @@ export function brandActionItems(g: BrandActionGating): BrandActionItem[] {
   // A live brand's wizard finishes with a redeploy, so it has the ติดตั้งใหม่ gating: live, no running operation, owner.
   if (managed && brand.status === "live" && actions.rollback && g.hasResumeWizard) items.push(ownerOnly({ key: "editWizard", label: "แก้ไขในวิซาร์ด", group: "other" }));
   if (managed && g.hasDuplicate) items.push({ key: "duplicate", label: "ทำสำเนา", group: "other" });
+  // The server deletes a draft no install ever touched; latest_install null says so.
+  if (brand.status === "draft" && brand.latest_install === null && g.installStatus === undefined && !g.pendingOperation && g.hasDeleteDraft) items.push(ownerOnly({ key: "deleteDraft", label: "ลบฉบับร่าง", group: "other", tone: "danger" }));
   items.push({ key: "timeline", label: "ไทม์ไลน์", group: "other" });
   if (g.hasSite) {
     items.push({ key: "openSite", label: "เปิดเว็บไซต์", group: "other" });
@@ -638,6 +642,29 @@ export function BrandLifecycle({ me, wizardRequest = 0, wizardRoute = false, rou
     await dispatchOperation(() => api.recover(brandId));
   }
 
+  /** Deletes a draft that was never installed. The server refuses any other brand. */
+  async function deleteDraft(brand: LifecycleBrandSummary) {
+    const name = brand.hostnames[0] ?? brand.name ?? brand.brand_id;
+    const ok = await confirm({
+      title: "ลบฉบับร่างนี้?",
+      body: `${name} ข้อมูลในฉบับร่างจะถูกลบถาวร กู้คืนไม่ได้ และโดเมนจะว่างให้สร้างใหม่`,
+      confirmLabel: "ลบฉบับร่าง",
+      tone: "danger",
+    });
+    if (!ok) return;
+    try {
+      await api.deleteDraft(brand.brand_id);
+      showToast("ok", `ลบฉบับร่าง ${name} แล้ว`);
+      setSelectedId((current) => (current === brand.brand_id ? null : current));
+      // Read now: the owner may have opened another brand while the request ran.
+      if (window.location.pathname === routePath({ view: "brands", brandId: brand.brand_id })) navigate(routePath({ view: "brands", brandId: null }));
+      onCountsChanged?.();
+    } catch (e) {
+      showToast("err", e instanceof ApiError && e.body?.error === "draft_not_deletable" ? "ลบไม่ได้ ฉบับร่างนี้เริ่มติดตั้งแล้ว" : e instanceof ApiError ? e.thai : "ลบฉบับร่างไม่สำเร็จ");
+    }
+    setRefresh((value) => value + 1);
+  }
+
   /** Pause or resume from the table row. The confirm text matches the ConfigPanel button. */
   async function toggleStatus(runtime: BrandSummary) {
     const pausing = runtime.status === "live";
@@ -712,6 +739,7 @@ export function BrandLifecycle({ me, wizardRequest = 0, wizardRoute = false, rou
       case "resumeWizard":
       case "editWizard": setWizard({ brandId: brand.brand_id }); break;
       case "duplicate": setDuplicateOf(brand); break;
+      case "deleteDraft": void deleteDraft(brand); break;
       case "timeline": navigate(routePath({ view: "brand-timeline", brandId: brand.brand_id })); break;
       case "openSite": if (site) window.open(site, "_blank", "noopener,noreferrer"); break;
       case "copyFinalUrl": void copyFinalUrl(brand); break;
@@ -737,7 +765,7 @@ export function BrandLifecycle({ me, wizardRequest = 0, wizardRoute = false, rou
     return brandActionItems({
       brand, installStatus: gating.installStatus, pendingOperation: gating.pending, recoveryRequired: gating.recoveryRequired,
       role: me.role, hasSite: site !== null, hasRuntime: runtimeBrands.some((runtime) => runtime.brand_id === brand.brand_id),
-      hasRedeployLatest: true, hasResumeWizard: true, hasDuplicate: true,
+      hasRedeployLatest: true, hasResumeWizard: true, hasDuplicate: true, hasDeleteDraft: true,
       hasRetryTarget: isSelected && install !== undefined,
       hasCopy: true,
     }).filter((item) => !item.disabled || item.reason).map((item): RowMenuItem => ({
@@ -983,7 +1011,7 @@ export function BrandLifecycle({ me, wizardRequest = 0, wizardRoute = false, rou
       </section>
       <div className="brands-aside">
         {selected
-          ? <LifecycleDetail me={me} brand={selected} state={state} install={install} pendingOperation={recovering || (pendingOperation?.brandId === selected.brand_id && pendingOperation.generation === operationGeneration.current)} steps={steps} revisions={revisions} revisionsRetrying={revisionsRetrying} onRetryRevisions={retryRevisions} onCopyFinalUrl={() => void copyFinalUrl()} manualCopyUrl={manualCopyUrl} onFix={fixStep} adkit={adkit} onInstall={() => void startInstall()} onRollback={() => void rollback()} onRedeploy={() => void redeploy()} onRedeployLatest={() => void redeployLatest()} onRetry={() => void retry()} onRecover={() => void recover()} onResumeWizard={() => setWizard({ brandId: selected.brand_id })} onDuplicate={() => setDuplicateOf(selected)} stats={detailStats} paused={runtimeBrand?.status === "paused"} runtime={runtimeBrand ? { status: runtimeBrand.status, stats7d: runtimeBrand.stats_7d, onConfig: () => setConfigBrandId(runtimeBrand.brand_id) } : undefined} />
+          ? <LifecycleDetail me={me} brand={selected} state={state} install={install} pendingOperation={recovering || (pendingOperation?.brandId === selected.brand_id && pendingOperation.generation === operationGeneration.current)} steps={steps} revisions={revisions} revisionsRetrying={revisionsRetrying} onRetryRevisions={retryRevisions} onCopyFinalUrl={() => void copyFinalUrl()} manualCopyUrl={manualCopyUrl} onFix={fixStep} adkit={adkit} onInstall={() => void startInstall()} onRollback={() => void rollback()} onRedeploy={() => void redeploy()} onRedeployLatest={() => void redeployLatest()} onRetry={() => void retry()} onRecover={() => void recover()} onResumeWizard={() => setWizard({ brandId: selected.brand_id })} onDuplicate={() => setDuplicateOf(selected)} onDeleteDraft={() => void deleteDraft(selected)} stats={detailStats} paused={runtimeBrand?.status === "paused"} runtime={runtimeBrand ? { status: runtimeBrand.status, stats7d: runtimeBrand.stats_7d, onConfig: () => setConfigBrandId(runtimeBrand.brand_id) } : undefined} />
           // A failed Core list may hide a Core-only brand, so the id is not known to be missing.
           : listLoaded && !coreListError && routeBrandId
             ? <section className="panel brand-side"><p role="alert">ไม่พบแบรนด์ <code>{routeBrandId}</code> (Brand not found)</p></section>
@@ -1018,20 +1046,20 @@ export interface DetailStats {
 /** Runtime config of the brand: shown inside the installation section next to the other brand actions. */
 export interface DetailRuntime { status: string; stats7d: { leads: number; sold: number; pending: number }; onConfig: () => void }
 
-export function LifecycleDetail({ me, brand, state, install, pendingOperation = false, steps = [], revisions, revisionsRetrying = false, onRetryRevisions, onCopyFinalUrl, manualCopyUrl, onInstall, onRollback, onRedeploy, onRedeployLatest, onRetry, onRecover, onResumeWizard, onDuplicate, onFix, adkit, stats, runtime, paused = false }: { me: Me; brand: LifecycleBrandSummary; state?: LifecycleState; install?: InstallWithReceipts; pendingOperation?: boolean; steps?: ChecklistStep[]; revisions?: BrandRevisionsResponse | null; revisionsRetrying?: boolean; onRetryRevisions?: () => void; onCopyFinalUrl?: () => void; manualCopyUrl?: string | null; onInstall: () => void; onRollback: () => void; onRedeploy: () => void; onRedeployLatest?: () => void; onRetry: () => void; onRecover: () => void; onResumeWizard?: () => void; onDuplicate?: () => void; onFix?: (item: ChecklistItemName) => void; adkit?: DetailAdkit; stats?: DetailStats; runtime?: DetailRuntime; paused?: boolean }) {
+export function LifecycleDetail({ me, brand, state, install, pendingOperation = false, steps = [], revisions, revisionsRetrying = false, onRetryRevisions, onCopyFinalUrl, manualCopyUrl, onInstall, onRollback, onRedeploy, onRedeployLatest, onRetry, onRecover, onResumeWizard, onDuplicate, onDeleteDraft, onFix, adkit, stats, runtime, paused = false }: { me: Me; brand: LifecycleBrandSummary; state?: LifecycleState; install?: InstallWithReceipts; pendingOperation?: boolean; steps?: ChecklistStep[]; revisions?: BrandRevisionsResponse | null; revisionsRetrying?: boolean; onRetryRevisions?: () => void; onCopyFinalUrl?: () => void; manualCopyUrl?: string | null; onInstall: () => void; onRollback: () => void; onRedeploy: () => void; onRedeployLatest?: () => void; onRetry: () => void; onRecover: () => void; onResumeWizard?: () => void; onDuplicate?: () => void; onDeleteDraft?: () => void; onFix?: (item: ChecklistItemName) => void; adkit?: DetailAdkit; stats?: DetailStats; runtime?: DetailRuntime; paused?: boolean }) {
   const lifecycleStatus = state?.lifecycle_status ?? (brand.status === "installing" ? "running" : brand.status === "live" ? "ready" : brand.status);
   // The same gating as the row menu; the buttons below keep their labels, order and handlers.
   const actionItems = brandActionItems({
     brand, installStatus: install?.status, pendingOperation, recoveryRequired: install?.recovery_required === true,
     role: me.role, hasSite: siteUrl(brand.hostnames) !== null, hasRuntime: false,
     hasRedeployLatest: onRedeployLatest !== undefined, hasResumeWizard: onResumeWizard !== undefined,
-    hasDuplicate: onDuplicate !== undefined, hasRetryTarget: install !== undefined, hasCopy: onCopyFinalUrl !== undefined,
+    hasDuplicate: onDuplicate !== undefined, hasDeleteDraft: onDeleteDraft !== undefined, hasRetryTarget: install !== undefined, hasCopy: onCopyFinalUrl !== undefined,
   });
   const showAction = (key: BrandActionKey) => actionItems.some((item) => item.key === key);
   const actionItem = (key: BrandActionKey) => actionItems.find((item) => item.key === key);
   // Disabled and titled for the reason; for an employee these are the owner-only actions.
   const gate = (key: BrandActionKey) => ({ disabled: actionItem(key)?.disabled === true, title: actionItem(key)?.reason });
-  const ownerOnlyShown = (["rollback", "redeploy", "redeployLatest", "recover", "editWizard"] as const).some((key) => actionItem(key)?.reason !== undefined);
+  const ownerOnlyShown = (["rollback", "redeploy", "redeployLatest", "recover", "editWizard", "deleteDraft"] as const).some((key) => actionItem(key)?.reason !== undefined);
   const isManaged = brand.status !== "unmanaged";
   const missingArtifact = brand.bundle_form_version == null || brand.payload_version == null;
   const site = siteUrl(brand.hostnames);
@@ -1061,7 +1089,7 @@ export function LifecycleDetail({ me, brand, state, install, pendingOperation = 
     })}</div></div>
     <details className="section install-details" open={Boolean(install && install.status !== "ready") || revisions === null || (isManaged && (brand.status === "draft" || brand.status === "failed" || brand.status === "rolled_back"))}>
       <summary>การติดตั้ง</summary>
-    {isManaged && <div className="side-actions">{showAction("install") && <button className="btn pri" disabled={missingArtifact} onClick={onInstall}>ติดตั้ง</button>}{showAction("rollback") && <button className="btn" {...gate("rollback")} onClick={onRollback}>ย้อนกลับ</button>}{showAction("redeploy") && <button className="btn" {...gate("redeploy")} onClick={onRedeploy}>ติดตั้งใหม่</button>}{showAction("redeployLatest") && onRedeployLatest && <button className="btn" {...gate("redeployLatest")} onClick={onRedeployLatest}>ติดตั้งใหม่พร้อมฟอร์มล่าสุด</button>}{showAction("recover") && <button className="btn danger" {...gate("recover")} onClick={onRecover}>กู้คืน</button>}{showAction("resumeWizard") && onResumeWizard && <button className="btn" onClick={onResumeWizard}>ทำต่อในวิซาร์ด</button>}{showAction("editWizard") && onResumeWizard && <button className="btn" {...gate("editWizard")} onClick={onResumeWizard}>แก้ไขในวิซาร์ด</button>}{showAction("duplicate") && onDuplicate && <button className="btn" onClick={onDuplicate}>ทำสำเนา</button>}{showAction("install") && missingArtifact && <p className="muted small" role="note">ติดตั้งไม่ได้: แบรนด์นี้ยังไม่มี form artifact ที่ยืนยันแล้ว</p>}{ownerOnlyShown && <p className="muted small" role="note">ปุ่มที่กดไม่ได้ใช้ได้เฉพาะเจ้าของ</p>}</div>}
+    {isManaged && <div className="side-actions">{showAction("install") && <button className="btn pri" disabled={missingArtifact} onClick={onInstall}>ติดตั้ง</button>}{showAction("rollback") && <button className="btn" {...gate("rollback")} onClick={onRollback}>ย้อนกลับ</button>}{showAction("redeploy") && <button className="btn" {...gate("redeploy")} onClick={onRedeploy}>ติดตั้งใหม่</button>}{showAction("redeployLatest") && onRedeployLatest && <button className="btn" {...gate("redeployLatest")} onClick={onRedeployLatest}>ติดตั้งใหม่พร้อมฟอร์มล่าสุด</button>}{showAction("recover") && <button className="btn danger" {...gate("recover")} onClick={onRecover}>กู้คืน</button>}{showAction("resumeWizard") && onResumeWizard && <button className="btn" onClick={onResumeWizard}>ทำต่อในวิซาร์ด</button>}{showAction("editWizard") && onResumeWizard && <button className="btn" {...gate("editWizard")} onClick={onResumeWizard}>แก้ไขในวิซาร์ด</button>}{showAction("duplicate") && onDuplicate && <button className="btn" onClick={onDuplicate}>ทำสำเนา</button>}{showAction("deleteDraft") && onDeleteDraft && <button className="btn danger" {...gate("deleteDraft")} onClick={onDeleteDraft}>ลบฉบับร่าง</button>}{showAction("install") && missingArtifact && <p className="muted small" role="note">ติดตั้งไม่ได้: แบรนด์นี้ยังไม่มี form artifact ที่ยืนยันแล้ว</p>}{ownerOnlyShown && <p className="muted small" role="note">ปุ่มที่กดไม่ได้ใช้ได้เฉพาะเจ้าของ</p>}</div>}
     {/* spec timeline: the managed-only row above would hide it for an unmanaged brand */}
     <div className="side-actions"><a className="btn" href={routePath({ view: "brand-timeline", brandId: brand.brand_id })} onClick={(e) => { if (!isPlainLeftClick(e)) return; e.preventDefault(); navigate(routePath({ view: "brand-timeline", brandId: brand.brand_id })); }}>ไทม์ไลน์</a></div>
     {site && <div className="side-actions">

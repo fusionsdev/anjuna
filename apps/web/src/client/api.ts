@@ -238,6 +238,8 @@ export const api = {
     body.set("file", file);
     return request<unknown>("POST", "/api/templates/import-zip", body).then((result) => TemplateSubmitResult.parse(result));
   },
+  /** Owner only. Removes a draft that was never installed. */
+  deleteDraft: (brandId: string) => request<unknown>("DELETE", `/api/brands/${encodeURIComponent(brandId)}/draft`),
   /** Fast Mode, owner only: one submit seals the ZIP, creates the brand and starts the install. */
   fastInstall: (fields: Record<string, string>, file: File, confirmWarnings: boolean) => {
     const body = new FormData();
