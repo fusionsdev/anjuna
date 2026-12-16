@@ -20,7 +20,7 @@ export type FastInstallForm = Record<FieldKey, string>;
 const EMPTY: FastInstallForm = { domain: "", name: "", keyword_default: "", phone: "", address: "", email: "" };
 const MESSAGES: Record<string, string> = {
   template_already_reviewed: "ZIP นี้เป็นเทมเพลตที่อนุมัติแล้ว ให้สร้างแบรนด์ด้วยวิซาร์ด",
-  template_awaiting_approval: "ZIP นี้อยู่ในหน้าเทมเพลตแล้ว Fast Mode ไม่รับแทนกัน",
+  template_awaiting_approval: "ZIP นี้กำลังตรวจในหน้าเทมเพลต รอให้ตรวจเสร็จแล้วกดอีกครั้ง",
   fast_seal_unavailable: "ระบบตรวจ ZIP ไม่ตอบ ลองใหม่อีกครั้ง",
   needs_build: "อัปโหลดโฟลเดอร์ dist ที่ build แล้ว",
   cross_origin: "คำขอถูกปฏิเสธ โหลดหน้าใหม่แล้วลองอีกครั้ง",
