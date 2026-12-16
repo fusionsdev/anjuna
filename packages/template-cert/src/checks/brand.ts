@@ -11,11 +11,26 @@ export function normalizeDenyDomain(input: string): string {
   return d.replace(/\.+$/, "");
 }
 
+const SCRIPT_FILE = /\.(?:m?js|cjs)$/i;
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Another brand's name or id as a whole word: no letter or digit on either side, so "Test" does not match
+ * "fastest". Script files compare the name as written and in capitals, because JavaScript has lowercase
+ * keywords and methods (`.test(`, "test" events) that a case-blind match would take for a brand named Test.
+ * Every other file, file names included, compares in any case.
+ */
+function identifierPattern(identifier: string, script: boolean): RegExp {
+  const forms = script ? [...new Set([identifier, identifier.toUpperCase()])] : [identifier];
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${forms.map(escapeRegExp).join("|")})(?![\\p{L}\\p{N}])`, script ? "u" : "iu");
+}
+
 export const brand: Check = ({ source, denyDomains, denyIdentifiers }) => {
   const issues: ReturnType<typeof err>[] = [];
   const deny = denyDomains.map(normalizeDenyDomain).filter((d) => d.length > 0);
+  const identifiers = [...new Set(denyIdentifiers.map((value) => value.trim()).filter(Boolean))];
 
-  const scan = (path: string, text: string) => {
+  const scan = (path: string, text: string, script: boolean) => {
     const lower = text.toLowerCase();
     for (const word of FORBIDDEN_BRAND_STRINGS) {
       if (lower.includes(word)) {
@@ -29,8 +44,8 @@ export const brand: Check = ({ source, denyDomains, denyIdentifiers }) => {
         );
       }
     }
-    for (const identifier of denyIdentifiers.map((value) => value.trim().toLowerCase()).filter(Boolean)) {
-      if (lower.includes(identifier)) issues.push(err("brand", path,
+    for (const identifier of identifiers) {
+      if (identifierPattern(identifier, script).test(text)) issues.push(err("brand", path,
         `The other brand identifier "${identifier}" appears in the template. Remove it.`,
         `พบชื่อหรือรหัสของแบรนด์อื่น "${identifier}" กรุณาลบออก`));
     }
@@ -55,8 +70,8 @@ export const brand: Check = ({ source, denyDomains, denyIdentifiers }) => {
   };
 
   for (const [path, bytes] of source.files) {
-    scan(path, path); // file names are brand bytes too
-    scan(path, new TextDecoder("utf-8").decode(bytes));
+    scan(path, path, false); // file names are brand bytes too
+    scan(path, new TextDecoder("utf-8").decode(bytes), SCRIPT_FILE.test(path));
   }
 
   return issues;
