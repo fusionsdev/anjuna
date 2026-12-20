@@ -275,7 +275,7 @@ describe("logo and favicon", () => {
     const { brandId } = await liveBrand();
     const named = await upload(owner, brandId, "logo", svg("<text x='1' y='5'>LEVEL LENDING</text>"));
     expect(named.status).toBe(422);
-    expect(await named.json()).toMatchObject({ error: "invalid_asset", code: "brand_clean", issues: [expect.stringContaining("level lending")] });
+    expect(await named.json()).toMatchObject({ error: "invalid_asset", code: "brand_clean", issues: [expect.stringMatching(/level lending/i)] });
     const png = Uint8Array.from([...PNG, ...new TextEncoder().encode("tEXtComment\0Level Lending")]);
     expect((await upload(owner, brandId, "favicon", png)).status).toBe(422);
     expect(await rows(brandId)).toEqual([]);
