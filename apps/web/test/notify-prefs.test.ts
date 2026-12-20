@@ -232,7 +232,7 @@ it("navigation counts keep the brands and templates badges and answer alerts_ope
     expect([response.status, await response.json()]).toEqual([200, { brands_need_fix, templates_awaiting, alerts_open: null, tasks_open: null }]);
   }
 });
-it("tasks_open is the งานรอทำ row count from task-rows.ts: one per open alert and template, one grouped row for drafts and for dead sales", async () => {
+it("tasks_open is the งานรอทำ row count from task-rows.ts: one per open alert, one per template version a brand waits on, one grouped row for drafts and for dead sales", async () => {
   const at = "2026-11-10T02:00:00.000Z";
   await env.FACTORY.batch([
     env.FACTORY.prepare("INSERT INTO brands(brand_id,name,account,domain,status,created_by,created_at,updated_at) VALUES ('draft-a','Drafta','account-a','drafta.example','draft','owner',?1,?1),('draft-b','Draftb','account-a','draftb.example','draft','owner',?1,?1)").bind(at),
@@ -246,12 +246,28 @@ it("tasks_open is the งานรอทำ row count from task-rows.ts: one per
     return Response.json({ period: "30d", from: at, to: at, totals: { pending: 0, processing: 0, uploaded: 0, dead: 3 }, value_totals: null, stalled: 0, rows: [], truncated: true });
   } } as unknown as Fetcher;
   const env2 = makeEnv({ CORE: binding, CORE_LIFECYCLE: binding, MOCK_CORE: "0" });
-  // Employee: reject alert + drafts + dead = 3. The owner adds one row per version /templates?status=awaiting_approval lists.
-  expect(((await (await call("/api/nav/counts", { cookie: employee, env: env2 })).json()) as { tasks_open: number }).tasks_open).toBe(3);
+  const tasks = async (cookie: string) => ((await (await call("/api/nav/counts", { cookie, env: env2 })).json()) as { tasks_open: number }).tasks_open;
+  // Employee: reject alert + drafts + dead = 3. Two versions await approval, but no brand waits on one, so the owner gets 3 too.
+  expect(await tasks(employee)).toBe(3);
   const list = await (await call("/api/templates", { cookie: owner, env: env2 })).json() as { templates: Array<{ status: string; archived: boolean }> };
-  const awaiting = list.templates.filter((t) => !t.archived && t.status === "awaiting_approval").length;
-  expect(awaiting).toBeGreaterThanOrEqual(2);
-  expect(((await (await call("/api/nav/counts", { cookie: owner, env: env2 })).json()) as { tasks_open: number }).tasks_open).toBe(3 + awaiting);
+  expect(list.templates.filter((t) => !t.archived && t.status === "awaiting_approval").length).toBeGreaterThanOrEqual(2);
+  expect(await tasks(owner)).toBe(3);
+  // Two live brands on tw v1 wait on tw v2 (the batch checklist's template_waiting_id): one grouped row, the owner's only.
+  await env.FACTORY.batch([
+    env.FACTORY.prepare("INSERT OR IGNORE INTO form_artifacts (form_artifact_id,git_sha,r2_key,manifest_sha256,payload_version,bundle_form_version,created_at) VALUES ('fa-nav','abcdef1','forms/fa-nav','manifest','2026-01','form@abcdef1',?1)").bind(at),
+    env.FACTORY.prepare("INSERT INTO brands(brand_id,name,account,domain,status,created_by,created_at,updated_at) VALUES ('live-a','Livea','account-a','livea.example','live','owner',?1,?1),('live-b','Liveb','account-a','liveb.example','live','owner',?1,?1)").bind(at),
+    env.FACTORY.prepare("INSERT INTO brand_revisions (revision_id,brand_id,revision,template_version_id,form_artifact_id,config_json,created_by,created_at) VALUES ('live-a-1','live-a',1,'tw-1','fa-nav','{}','owner',?1),('live-b-1','live-b',1,'tw-1','fa-nav','{}','owner',?1)").bind(at),
+  ]);
+  expect(await tasks(employee)).toBe(3);
+  expect(await tasks(owner)).toBe(4);
+  // A draft on sealed td v1 waits on certified td v2: one more row for the owner. The drafts row stays one grouped row.
+  await env.FACTORY.batch([
+    env.FACTORY.prepare("INSERT INTO templates(template_id,name,framework,created_by,created_at,archived_at) VALUES ('td','Drafted','astro','owner',?1,NULL)").bind(at),
+    env.FACTORY.prepare("INSERT INTO template_versions(template_version_id,template_id,version,sha256,r2_key,status,sealed_by,sealed_at,created_by,created_at) VALUES ('td-1','td',1,'td-sha','td','sealed','owner',?1,'owner',?1),('td-2','td',2,'td2-sha','td2','certified',NULL,NULL,'owner',?1)").bind(at),
+    env.FACTORY.prepare("INSERT INTO brand_revisions (revision_id,brand_id,revision,template_version_id,form_artifact_id,config_json,created_by,created_at) VALUES ('draft-a-1','draft-a',1,'td-1','fa-nav','{}','owner',?1)").bind(at),
+  ]);
+  expect(await tasks(employee)).toBe(3);
+  expect(await tasks(owner)).toBe(5);
 });
 it("navigation counts answer 502 when the core brand list fails: the brands badge cannot be counted", async () => {
   const healthy = navCore(healthyReport);

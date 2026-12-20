@@ -1,0 +1,3 @@
+[tools]
+# Match CI (.github/workflows/lead-form.yml uses node-version 22).
+node = "22"
