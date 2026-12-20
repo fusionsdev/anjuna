@@ -4,6 +4,7 @@ import { PANEL_ROLE_TABLE } from "../../server/panel-roles";
 import { api, type Me } from "../api";
 import { Chip } from "../components/Chip";
 import { visibleSystemCards } from "../nav-groups";
+import { awaitingApproval } from "../task-counts";
 import { type View, isPlainLeftClick, viewPath } from "../router";
 import "./System.css";
 
@@ -23,9 +24,11 @@ function useCardStatus(role: Me["role"]): Partial<Record<CardView, CardStatus>> 
       if (!cancelled && value) setStatus((prev) => ({ ...prev, [view]: value }));
     };
     const ignore = () => undefined;
+    // Awaiting versions no brand waits on stay off งานรอทำ, so the card names how many wait here.
     api.templates().then((body) => {
+      const awaiting = body.templates.filter(awaitingApproval).length;
       const live = new Set(body.templates.filter((t) => !t.archived).map((t) => t.template_id));
-      put("templates", { tag: String(live.size), warn: false });
+      put("templates", awaiting > 0 ? { tag: `รออนุมัติ ${awaiting}`, warn: true } : { tag: String(live.size), warn: false });
     }, ignore);
     api.builderKeys().then((body) => {
       put("builder-keys", { tag: String(body.keys.filter((k) => k.revoked_at === null).length), warn: false });

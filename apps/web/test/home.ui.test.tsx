@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Me } from "../src/client/api";
 import { resetAlertSession } from "../src/client/alerts-session";
 import { hostnameBrand } from "../src/client/alert-incidents";
-import { brandsPath, routePath, templatesPath } from "../src/client/router";
+import { brandsPath, routePath } from "../src/client/router";
 import { HomeScreen } from "../src/client/screens/Home";
 import { conversionsPath } from "../src/client/screens/Conversions";
 import { clickRange, clickTotals, taskRows } from "../src/client/task-rows";
@@ -35,17 +35,20 @@ const brand = (brand_id: string, name: string, status: string): LifecycleBrandSu
   brand_id, name, account: "acct", hostnames: [`${name.toLowerCase()}.test`], status, current_revision_id: status === "draft" ? null : "rev-1",
   runtime_sync_status: status === "draft" ? "queued" : "ready", bundle_form_version: "form@abcdef1", payload_version: "2026-01", latest_install: null,
 } as unknown as LifecycleBrandSummary);
-// cg is done; d6 still needs a test sale; e7 needs a sale route and a test sale; dr is a draft; demo01 is hidden by the default scope.
-const BRANDS = [brand("cg", "Creditgenie", "live"), brand("d6", "Sixpack", "live"), brand("e7", "Sevenco", "live"), brand("dr", "Draftco", "draft"), brand("demo01", "demo01", "live")];
+// cg is done; d6 still needs a test sale; e7 needs a sale route and a test sale; dr is a draft; demo01 is hidden by the default scope;
+// f8 is done but waits on a template version.
+const BRANDS = [brand("cg", "Creditgenie", "live"), brand("d6", "Sixpack", "live"), brand("e7", "Sevenco", "live"), brand("dr", "Draftco", "draft"), brand("demo01", "demo01", "live"), brand("f8", "Eightco", "live")];
 const evidence = (item: string) => ({ item, evidence: {} });
+// cg and e7 wait on tv_ok, f8 on tv_iriswell (similarity FAILs). No brand waits on tv_free.
 const CHECKLISTS = { brands: {
-  cg: { checklist: [evidence("test_sold"), evidence("drain_route")], template_approved: true, template_waiting_id: null },
+  cg: { checklist: [evidence("test_sold"), evidence("drain_route")], template_approved: false, template_waiting_id: "tv_ok" },
   d6: { checklist: [evidence("drain_route")], template_approved: true, template_waiting_id: null },
-  e7: { checklist: [], template_approved: true, template_waiting_id: null },
+  e7: { checklist: [], template_approved: false, template_waiting_id: "tv_ok" },
   demo01: { checklist: [], template_approved: true, template_waiting_id: null },
+  f8: { checklist: [evidence("test_sold"), evidence("drain_route")], template_approved: false, template_waiting_id: "tv_iriswell" },
 } };
 const template = (id: string, status: string, similarity_fail_count = 0) => ({ template_version_id: id, template_id: id, name: id, version: 7, status, archived: false, submitted_by_label: null, created_at: "2026-10-20", sealed_at: null, thumbnail_url: null, brands_using: 0, similarity_fail_count });
-const TEMPLATES = [template("tv_ok", "awaiting_approval"), template("tv_iriswell", "awaiting_approval", 5), template("tv_done", "approved")];
+const TEMPLATES = [template("tv_ok", "awaiting_approval"), template("tv_iriswell", "awaiting_approval", 5), template("tv_free", "awaiting_approval"), template("tv_done", "approved")];
 const deadRow = (lead: string, reason_code: ConversionRow["reason_code"], last_error: string | null): ConversionRow => ({
   lead_id: lead, brand: "cg", status: "dead", reason_code, last_error, click_type: "gclid", attempts: 5, value: 10, currency: "USD",
   occurred_at: "2026-10-20T00:00:00.000Z", created_at: "2026-10-20T00:00:00.000Z", updated_at: "2026-10-20T00:00:00.000Z", next_attempt_at: null,
@@ -118,8 +121,9 @@ describe("งานรอทำ (FUS-393)", () => {
       ["ด่วน", "ทุกแบรนด์", "คอนเวอร์ชันค้าง"],
       ["ด่วน", "sevenco.test", "Google Ads ยังไม่รู้ว่าขายได้"],
       ["รอทำ", "2 แบรนด์", "ยังไม่ได้ทดสอบการขาย"],
-      ["รอทำ", "เทมเพลต tv_ok v7", "รออนุมัติ"],
-      ["รอทำ", "เทมเพลต tv_iriswell v7", "รออนุมัติ แต่หน้าตาซ้ำกับแบรนด์อื่น"],
+      // FUS-394: one row per version a brand waits on; tv_free waits for no brand and stays on the Templates screen.
+      ["รอทำ", "creditgenie.test และอีก 1 แบรนด์", "รอเทมเพลตอนุมัติ: tv_ok"],
+      ["รอทำ", "eightco.test", "รอเทมเพลตอนุมัติ: tv_iriswell"],
       ["รอทำ", "แบรนด์ที่สร้างค้างไว้ 1 แบรนด์", "สร้างแบรนด์ยังไม่เสร็จ"],
       ["ระบบ", "ส่งยอดขายให้ Google Ads", "ส่งยอดขายไม่สำเร็จ 4 รายการ"],
     ]);
@@ -142,7 +146,10 @@ describe("งานรอทำ (FUS-393)", () => {
     expect(button(rowOf("sevenco.test"))).toMatchObject({ textContent: "ตั้งค่า 1 แบรนด์" });
     expect(button(rowOf("sevenco.test")).getAttribute("href")).toBe(brandsPath("drain-route"));
     expect(button(rowOf("2 แบรนด์")).getAttribute("href")).toBe(brandsPath("test-sold"));
-    expect(button(rowOf("เทมเพลต tv_ok v7")).getAttribute("href")).toBe(templatesPath("awaiting_approval"));
+    // The waiting row opens the version the brands wait on.
+    expect(button(rowOf("creditgenie.test และอีก 1 แบรนด์"))).toMatchObject({ textContent: "ไปอนุมัติ" });
+    expect(button(rowOf("creditgenie.test และอีก 1 แบรนด์")).getAttribute("href")).toBe(routePath({ view: "templates", templateId: "tv_ok" }));
+    expect(rowOf("creditgenie.test และอีก 1 แบรนด์").querySelector(".task-cause")!.textContent).toBe("แบรนด์นี้ติดตั้งไม่ได้จนกว่าเทมเพลตจะได้รับอนุมัติ");
     expect(button(rowOf("แบรนด์ที่สร้างค้างไว้ 1 แบรนด์"))).toMatchObject({ textContent: "สร้างต่อ" });
     expect(button(rowOf("แบรนด์ที่สร้างค้างไว้ 1 แบรนด์")).getAttribute("href")).toBe(brandsPath("drafts"));
     const dead = button(rowOf("ส่งยอดขายให้ Google Ads"));
@@ -152,14 +159,32 @@ describe("งานรอทำ (FUS-393)", () => {
     expect(window.location.pathname + window.location.search).toBe("/conversions?period=30d&status=dead");
   });
 
-  it("shows a template that fails the similarity check as ยังอนุมัติไม่ได้ with a link to the failed checks of that version", async () => {
+  it("shows a waited-on template that fails the similarity check as ยังอนุมัติไม่ได้ with a link to the failed checks of that version", async () => {
     render(<HomeScreen me={owner} />);
     await loaded();
-    const row = within(rowOf("เทมเพลต tv_iriswell v7"));
+    const row = within(rowOf("eightco.test"));
     expect((row.getByRole("button", { name: "ยังอนุมัติไม่ได้" }) as HTMLButtonElement).disabled).toBe(true);
     // The link opens the version drawer, not the list.
     expect(row.getByRole("link", { name: "ดูข้อที่ไม่ผ่าน" }).getAttribute("href")).toBe(routePath({ view: "templates", templateId: "tv_iriswell" }));
-    expect(row.getByText("เช็กความซ้ำไม่ผ่าน 5 ข้อ ต้องแก้ให้ผ่านก่อนถึงจะอนุมัติได้")).toBeTruthy();
+    expect(row.getByText("เช็กความซ้ำไม่ผ่าน 5 ข้อ ต้องแก้ก่อน")).toBeTruthy();
+  });
+
+  it("adds no template row when templates await approval but no brand waits on one", async () => {
+    replies["/api/brands/checklists"] = () => json({ brands: Object.fromEntries(Object.entries(CHECKLISTS.brands).map(([id, entry]) => [id, { ...entry, template_approved: true, template_waiting_id: null }])) });
+    render(<HomeScreen me={owner} />);
+    await loaded();
+    expect(rows().filter((row) => row.querySelector(".task-title")!.textContent!.startsWith("รอเทมเพลตอนุมัติ"))).toHaveLength(0);
+    expect(rows()).toHaveLength(7);
+  });
+
+  it("lists a draft waiting on an awaiting version from the batch's drafts field", async () => {
+    replies["/api/brands/checklists"] = () => json({ ...CHECKLISTS, drafts: { dr: { template_approved: false, template_waiting_id: "tv_free" } } });
+    render(<HomeScreen me={owner} />);
+    await loaded();
+    const row = rowOf("draftco.test");
+    expect(row.querySelector(".task-title")!.textContent).toBe("รอเทมเพลตอนุมัติ: tv_free");
+    expect(button(row)).toMatchObject({ textContent: "ไปอนุมัติ" });
+    expect(button(row).getAttribute("href")).toBe(routePath({ view: "templates", templateId: "tv_free" }));
   });
 
   it("filters by chip and shows each chip's count", async () => {

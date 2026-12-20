@@ -7,8 +7,7 @@ import { DEFAULT_SCOPE, scopeFromPrefs, scopeFromSearch, type BrandScope } from 
 import { scopeAlerts } from "../client/home-metrics.js";
 import { awaitingApproval, listedInBrands, scopeTest } from "../client/task-counts.js";
 import { hostnameBrand, openAlertCount } from "../client/alert-incidents.js";
-import { CLICK_PERIOD, DEAD_PERIOD, clickRange, clickTotals, taskRows } from "../client/task-rows.js";
-import type { ChecklistEntry } from "../client/task-counts.js";
+import { CLICK_PERIOD, DEAD_PERIOD, clickRange, clickTotals, taskChecklists, taskRows, type TaskChecklist, type TaskDraftWait } from "../client/task-rows.js";
 
 /** The brand scope the user saved (GET /api/me/prefs). The client passes a `?scope=` link's scope instead while one is active. */
 async function savedScope(env: Env, ctx: AdminRequestContext): Promise<BrandScope> {
@@ -52,8 +51,8 @@ async function alertStates(env: Env, ctx: AdminRequestContext): Promise<Map<stri
  * alerts_open: the เปิดอยู่ count of /alerts, from the same report, stored states, domains and scope the screen reads.
  *   Null when the report or a state page fails, so the client hides that badge and keeps the other two.
  * tasks_open: the rows of งานรอทำ, built by taskRows (task-rows.ts) from the same reads the page makes: the alerts report and
- *   states, the brands under the scope, the batch checklist, the templates, the dead conversions and, for the owner, today's
- *   spend and funnel clicks. Null when one fails, a failed checklist read included.
+ *   states, the brands under the scope, the batch checklist (with the template version each brand waits on), the templates,
+ *   the dead conversions and, for the owner, today's spend and funnel clicks. Null when one fails, a failed checklist read included.
  * `?scope=` (all, active or brand ids, as in a link) replaces the saved scope, so the badge matches a page opened from such a link.
  * A failed factory or core brand read answers 502: the brands badge cannot be counted.
  */
@@ -94,8 +93,9 @@ export async function handleNavCountsRoute(request: Request, env: Env, path: str
   const inScope = scopeTest(scope, brands.brands, (id) => statusOf.get(id));
   const scopedReport = report.status === 200 ? scopeAlerts(report.body as AlertsReportResponse, inScope) : null;
   const alertsOpen = scopedReport && states !== null ? openAlertCount(scopedReport, states, hostnameBrand(domains)) : null;
-  const checklistBody = checklistRead?.ok ? ((await checklistRead.json().catch(() => null)) as { brands?: Record<string, ChecklistEntry> } | null) : null;
-  const checklists = checklistBody?.brands ?? null;
+  const checklistBody = checklistRead?.ok ? ((await checklistRead.json().catch(() => null)) as { brands?: Record<string, TaskChecklist>; drafts?: Record<string, TaskDraftWait> } | null) : null;
+  // Waiting drafts join the live entries, as on the Home screen.
+  const checklists = checklistBody?.brands ? taskChecklists({ brands: checklistBody.brands, drafts: checklistBody.drafts }) : null;
   // Null for an employee (no row) and for a failed read (tasks_open unknown below).
   const clicks = spendRead?.status === 200 && funnelRead?.status === 200
     ? clickTotals(spendRead.body as SpendReportResponse, funnelRead.body as FunnelReportResponse, inScope)

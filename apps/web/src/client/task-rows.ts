@@ -27,8 +27,26 @@ export interface TaskRow {
   blocked?: { label: string };
 }
 
-/** The template fields a row needs. The server reads no similarity count, which only changes the button, never the count. */
+/** The template fields a row needs: the name to show and the status that keeps the row. The server reads no similarity count, which only changes the button, never the count. */
 export type TaskTemplate = Pick<TemplateVersionSummary, "template_version_id" | "name" | "version" | "status" | "archived"> & { similarity_fail_count?: number };
+
+/** One brand's batch checklist entry with the template fields GET /api/brands/checklists adds. */
+export type TaskChecklist = NonNullable<ChecklistEntry> & { template_approved?: boolean; template_waiting_id?: string | null };
+
+/** A draft brand waiting on a template version, from the `drafts` field of GET /api/brands/checklists. */
+export type TaskDraftWait = { template_approved: false; template_waiting_id: string };
+
+/**
+ * The checklists taskRows reads: the live brands of GET /api/brands/checklists plus each waiting draft from its `drafts` field.
+ * A draft gets an empty checklist; the checklist rows only feed the live-only test-sold and drain-route rows. A live entry wins.
+ */
+export function taskChecklists(batch: {
+  brands: Readonly<Record<string, TaskChecklist>>;
+  drafts?: Readonly<Record<string, TaskDraftWait>> | undefined;
+}): Record<string, TaskChecklist> {
+  const drafts = Object.entries(batch.drafts ?? {}).map(([brandId, wait]) => [brandId, { checklist: [], ...wait }] as const);
+  return { ...Object.fromEntries(drafts), ...batch.brands };
+}
 
 export interface TaskInputs {
   /** Drain route and template approval are the owner's work; an employee gets neither row. */
@@ -38,7 +56,8 @@ export interface TaskInputs {
   /** The brands the /brands list shows under the scope (listedInBrands). */
   brands: readonly LifecycleBrandSummary[] | null;
   /** The batch checklist read, keyed by brand id. */
-  checklists: Readonly<Record<string, ChecklistEntry>> | null;
+  checklists: Readonly<Record<string, TaskChecklist>> | null;
+  /** The template versions, read for the name and status of the version a brand waits on. */
   templates: readonly TaskTemplate[] | null;
   /** The dead conversions of DEAD_PERIOD, every brand. */
   dead: Pick<ConversionsReportResponse, "totals" | "rows"> | null;
@@ -81,7 +100,6 @@ export const TASK_PATHS = {
   drainRoute: "/brands?chip=drain-route",
   testSold: "/brands?chip=test-sold",
   drafts: "/brands?chip=drafts",
-  templates: "/templates?status=awaiting_approval",
   dead: `/conversions?period=${DEAD_PERIOD}&status=dead`,
   traffic: "/traffic",
 } as const;
@@ -121,6 +139,39 @@ function alertRows(input: NonNullable<TaskInputs["alerts"]>, domains: ReadonlyMa
 function rejectTitle(report: AlertsReportResponse, brand: string | null): string {
   const row = brand ? report.reject_rate.detail.brands.find((b) => b.brand === brand) : undefined;
   return row ? `ลีดโดนปฏิเสธ ${Math.round(row.rate * 100)}%` : RULE_TITLE.reject_rate;
+}
+
+/**
+ * One row per template version a brand waits on: a draft or live brand whose checklist entry says template_approved false names
+ * that version in template_waiting_id. Brands waiting on the same version share one row. The version must be listed and awaiting
+ * approval (awaitingApproval), so a version approved, archived or missing from the list adds no row. Other awaiting versions
+ * add nothing here; the Templates screen lists them.
+ */
+function templateRows(templates: readonly TaskTemplate[], brands: readonly LifecycleBrandSummary[], checklists: Readonly<Record<string, TaskChecklist>>, domains: ReadonlyMap<string, string>): TaskRow[] {
+  const byId = new Map(templates.map((template) => [template.template_version_id, template] as const));
+  const waiting = new Map<string, string[]>();
+  for (const brand of brands) {
+    if (brand.status !== "draft" && brand.status !== "live") continue;
+    const entry: TaskChecklist | undefined = checklists[brand.brand_id];
+    const versionId = entry?.template_approved === false ? entry.template_waiting_id : null;
+    const template = versionId ? byId.get(versionId) : undefined;
+    if (!versionId || !template || !awaitingApproval(template)) continue;
+    waiting.set(versionId, [...(waiting.get(versionId) ?? []), domainOf(domains, brand)]);
+  }
+  return [...waiting].map(([versionId, names]): TaskRow => {
+    const template = byId.get(versionId)!;
+    const fails = template.similarity_fail_count ?? 0;
+    const path = templatePath(versionId);
+    return {
+      id: `template:${versionId}`, level: "todo", category: "template",
+      where: groupedWhere(names),
+      title: `รอเทมเพลตอนุมัติ: ${template.name}`,
+      ...(fails > 0
+        // Approve refuses a version with similarity FAILs, so the button is disabled and the link opens the failed checks.
+        ? { cause: `เช็กความซ้ำไม่ผ่าน ${fails} ข้อ ต้องแก้ก่อน`, action: { label: "ดูข้อที่ไม่ผ่าน", path }, blocked: { label: "ยังอนุมัติไม่ได้" } }
+        : { cause: "แบรนด์นี้ติดตั้งไม่ได้จนกว่าเทมเพลตจะได้รับอนุมัติ", action: { label: "ไปอนุมัติ", path } }),
+    };
+  });
 }
 
 function deadRow(dead: NonNullable<TaskInputs["dead"]>): TaskRow | null {
@@ -182,23 +233,7 @@ export function taskRows(input: TaskInputs): TaskRow[] {
     cause: "คลิกที่จ่ายเงินหายก่อนถึงเว็บ ตรวจลิงก์ปลายทางและ gclid",
     action: { label: "ตรวจทราฟฟิก", path: TASK_PATHS.traffic },
   });
-  if (input.owner && input.templates) {
-    for (const template of input.templates.filter(awaitingApproval)) {
-      const fails = template.similarity_fail_count ?? 0;
-      rows.push({
-        id: `template:${template.template_version_id}`, level: "todo", category: "template",
-        where: `เทมเพลต ${template.name} v${template.version}`,
-        ...(fails > 0
-          ? {
-            title: "รออนุมัติ แต่หน้าตาซ้ำกับแบรนด์อื่น",
-            cause: `เช็กความซ้ำไม่ผ่าน ${fails} ข้อ ต้องแก้ให้ผ่านก่อนถึงจะอนุมัติได้`,
-            action: { label: "ดูข้อที่ไม่ผ่าน", path: templatePath(template.template_version_id) },
-            blocked: { label: "ยังอนุมัติไม่ได้" },
-          }
-          : { title: "รออนุมัติ", cause: "เช็กความซ้ำผ่านแล้ว รอกดอนุมัติ", action: { label: "ไปอนุมัติ", path: TASK_PATHS.templates } }),
-      });
-    }
-  }
+  if (input.owner && input.templates && brands && checklists) rows.push(...templateRows(input.templates, brands, checklists, domains));
   if (brands) {
     const drafts = brands.filter(isDraft);
     if (drafts.length > 0) {
