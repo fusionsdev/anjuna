@@ -27,4 +27,23 @@ describe("scanBrandFile", () => {
     expect(scanBrandFile({ name: "logo", bytes: png, ...OTHERS })).toHaveLength(1);
     expect(scanBrandFile({ name: "level-lending.png", bytes: Uint8Array.from([1, 2, 3]), denyDomains: [], denyIdentifiers: ["level-lending"] })).toHaveLength(1);
   });
+
+  it("matches another brand's name only as a whole word", () => {
+    const test = { denyDomains: [], denyIdentifiers: ["Test", "brand_0123456789abcdef"] };
+    expect(scanBrandFile({ name: "page.html", bytes: utf8("<p>The fastest and shortest term.</p>"), ...test })).toEqual([]);
+    expect(scanBrandFile({ name: "page.html", bytes: utf8("<p>Contested by brand_0123456789abcdefx.</p>"), ...test })).toEqual([]);
+    for (const text of ["<p>Test</p>", "<p>made by test.</p>", "<p>TEST-brand</p>", "<p>id brand_0123456789abcdef</p>"]) {
+      expect(scanBrandFile({ name: "page.html", bytes: utf8(text), ...test }), text).toHaveLength(1);
+    }
+  });
+
+  it("ignores lowercase JavaScript words in scripts and still finds the name as written or in capitals", () => {
+    const test = { denyDomains: [], denyIdentifiers: ["Test"] };
+    const react = 'Vy.test(e)?hc[e]=!0:0;window.addEventListener("test",pr,pr);';
+    expect(scanBrandFile({ name: "assets/index.js", bytes: utf8(react), ...test })).toEqual([]);
+    expect(scanBrandFile({ name: "assets/index.js", bytes: utf8('h("span",null,"Test")'), ...test })).toHaveLength(1);
+    expect(scanBrandFile({ name: "assets/index.mjs", bytes: utf8('const name="TEST";'), ...test })).toHaveLength(1);
+    // The same lowercase word outside a script is still another brand's name.
+    expect(scanBrandFile({ name: "page.html", bytes: utf8(react), ...test })).toHaveLength(1);
+  });
 });
