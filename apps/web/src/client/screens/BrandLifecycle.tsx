@@ -134,8 +134,8 @@ export function brandActionItems(g: BrandActionGating): BrandActionItem[] {
   // A live brand's wizard finishes with a redeploy, so it has the ติดตั้งใหม่ gating: live, no running operation, owner.
   if (managed && brand.status === "live" && actions.rollback && g.hasResumeWizard) items.push(ownerOnly({ key: "editWizard", label: "แก้ไขในวิซาร์ด", group: "other" }));
   if (managed && g.hasDuplicate) items.push({ key: "duplicate", label: "ทำสำเนา", group: "other" });
-  // The server deletes a draft no install ever touched; latest_install null says so.
-  if (brand.status === "draft" && brand.latest_install === null && g.installStatus === undefined && !g.pendingOperation && g.hasDeleteDraft) items.push(ownerOnly({ key: "deleteDraft", label: "ลบฉบับร่าง", group: "other", tone: "danger" }));
+  // The server deletes a draft no install ever touched.
+  if (brand.status === "draft" && brand.has_installs === false && g.installStatus === undefined && !g.pendingOperation && g.hasDeleteDraft) items.push(ownerOnly({ key: "deleteDraft", label: "ลบฉบับร่าง", group: "other", tone: "danger" }));
   items.push({ key: "timeline", label: "ไทม์ไลน์", group: "other" });
   if (g.hasSite) {
     items.push({ key: "openSite", label: "เปิดเว็บไซต์", group: "other" });

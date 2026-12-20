@@ -141,7 +141,7 @@ describe("brands table for the Owner", () => {
   });
 
   it("deletes a draft after a confirmation, owner only", async () => {
-    const draftRow = { ...lifecycleRows.find((row) => row.brand_id === "brand-al")!, status: "draft" as const, current_revision_id: null, latest_install: null };
+    const draftRow = { ...lifecycleRows.find((row) => row.brand_id === "brand-al")!, status: "draft" as const, current_revision_id: null, latest_install: null, has_installs: false };
     routes.set("GET /api/lifecycle/brands", () => json({ brands: lifecycleRows.map((row) => (row.brand_id === "brand-al" ? draftRow : row)) }));
     routes.set("DELETE /api/brands/brand-al/draft", () => json({ ok: true, brand_id: "brand-al" }));
     const open = async () => {
@@ -160,6 +160,16 @@ describe("brands table for the Owner", () => {
     view.unmount();
     render(<BrandLifecycle me={employee} />);
     expect((await open()).disabled).toBe(true);
+  });
+
+  it("offers no delete for a draft with an install the list could not read", async () => {
+    const draftRow = { ...lifecycleRows.find((row) => row.brand_id === "brand-al")!, status: "draft" as const, current_revision_id: null, latest_install: null, has_installs: true };
+    routes.set("GET /api/lifecycle/brands", () => json({ brands: lifecycleRows.map((row) => (row.brand_id === "brand-al" ? draftRow : row)) }));
+    render(<BrandLifecycle me={owner} />);
+    await waitFor(() => expect(names()).toHaveLength(4));
+    fireEvent.click(screen.getByText("alpha.test", { selector: ".brand-table b" }));
+    expect(await screen.findByRole("heading", { name: "alpha.test" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "ลบฉบับร่าง" })).toBeNull();
   });
 
   it("hides Fast Mode from an employee", async () => {

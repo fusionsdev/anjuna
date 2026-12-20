@@ -265,7 +265,7 @@ export async function updateDraft(request: Request, env: Env, ctx: AdminRequestC
 }
 
 /**
- * DELETE /api/brands/:id/draft: removes a draft that no install ever touched, with its revisions, checklist and assets, and
+ * DELETE /api/brands/:id/draft: removes a draft that no install ever touched, with its revisions, checklist, assets and Ads events, and
  * frees its domain. Every statement carries the same gate, so an install that claims the draft first leaves all rows in place.
  * The audit row is read inside the batch, so it holds the values that were deleted.
  */
@@ -278,7 +278,7 @@ async function deleteDraft(env: Env, ctx: AdminRequestContext, brandId: string):
       SELECT ?2,?3,'brand.draft_delete','brand',?1,json_object('name',d.name,'domain',d.domain,'keyword_default',d.keyword_default,'status',d.status,
         'template_version_id',(SELECT r.template_version_id FROM brand_revisions r WHERE r.brand_id = ?1 ORDER BY r.revision DESC LIMIT 1)),?4
       FROM brands d WHERE d.brand_id = ?1 AND ${gate}`).bind(brandId, ctx.actor_id, ctx.actor_role, new Date().toISOString()),
-    ...["brand_assets", "brand_checklist", "brand_revisions"].map((table) =>
+    ...["ads_account_events", "brand_assets", "brand_checklist", "brand_revisions"].map((table) =>
       env.FACTORY.prepare(`DELETE FROM ${table} WHERE brand_id = ?1 AND ${gate}`).bind(brandId)),
     env.FACTORY.prepare(`DELETE FROM brands WHERE brand_id = ?1 AND ${gate}`).bind(brandId),
   ]);
@@ -672,6 +672,7 @@ function withRuntimeState(row: FactoryBrandRow, runtime: ReturnType<typeof runti
     bundle_form_version: state?.bundle_form_version ?? row.bundle_form_version ?? null,
     payload_version: row.payload_version ?? null,
     ...(row.seal_mode ? { seal_mode: row.seal_mode } : {}),
+    has_installs: row.has_installs === 1,
     newer_form: newest && newest.form_artifact_id !== row.form_artifact_id && (typeof row.form_created_at !== "string" || newest.created_at > row.form_created_at)
       ? { form_artifact_id: newest.form_artifact_id, bundle_form_version: newest.bundle_form_version } : undefined,
     runtime_sync_status: state ? (state.applied_revision_id === row.current_revision_id ? "ready" : "sync_error") : row.status === "draft" ? "queued" : "sync_error",
@@ -680,7 +681,7 @@ function withRuntimeState(row: FactoryBrandRow, runtime: ReturnType<typeof runti
 }
 
 export async function lifecycleBrandRows(env: Env, ctx: AdminRequestContext): Promise<{ brands: LifecycleBrandSummary[]; core_error: CoreListError | null }> {
-  const { results } = await env.FACTORY.prepare("SELECT b.brand_id,b.name,b.account,b.domain,b.keyword_default,b.status,b.current_revision_id,r.template_version_id,tv.seal_mode,r.form_artifact_id,fa.bundle_form_version,fa.payload_version,fa.created_at AS form_created_at FROM brands b LEFT JOIN brand_revisions r ON r.revision_id=COALESCE(b.current_revision_id, (SELECT revision_id FROM brand_revisions WHERE brand_id = b.brand_id ORDER BY revision DESC LIMIT 1)) LEFT JOIN template_versions tv ON tv.template_version_id=r.template_version_id LEFT JOIN form_artifacts fa ON fa.form_artifact_id=r.form_artifact_id ORDER BY b.created_at DESC").all<FactoryBrandRow>();
+  const { results } = await env.FACTORY.prepare("SELECT b.brand_id,b.name,b.account,b.domain,b.keyword_default,b.status,b.current_revision_id,EXISTS(SELECT 1 FROM installs i WHERE i.brand_id=b.brand_id) AS has_installs,r.template_version_id,tv.seal_mode,r.form_artifact_id,fa.bundle_form_version,fa.payload_version,fa.created_at AS form_created_at FROM brands b LEFT JOIN brand_revisions r ON r.revision_id=COALESCE(b.current_revision_id, (SELECT revision_id FROM brand_revisions WHERE brand_id = b.brand_id ORDER BY revision DESC LIMIT 1)) LEFT JOIN template_versions tv ON tv.template_version_id=r.template_version_id LEFT JOIN form_artifacts fa ON fa.form_artifact_id=r.form_artifact_id ORDER BY b.created_at DESC").all<FactoryBrandRow>();
   const defaults = tenantDefaults(env);
   const newest = defaults ? await env.FACTORY.prepare(`SELECT form_artifact_id, bundle_form_version, created_at FROM form_artifacts WHERE ${COMPATIBLE_FORM} ORDER BY created_at DESC, form_artifact_id DESC LIMIT 1`).bind(defaults.payload_version).first<NewestForm>() : null;
   // spec brands (FUS-377): the newest install of every brand in one query. ROW_NUMBER with an install_id

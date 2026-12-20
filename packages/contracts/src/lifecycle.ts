@@ -386,6 +386,8 @@ export const LifecycleBrandSummary = z.strictObject({
   profile: BrandProfile.optional(),
   /** How the template version of the brand's revision was sealed. Absent for a core-only brand. */
   seal_mode: z.enum(["reviewed", "fast"]).optional(),
+  /** True when any install row exists, also one that latest_install could not read. Absent for a core-only brand. */
+  has_installs: z.boolean().optional(),
   /** The newest install row for the brand. */
   latest_install: LatestInstall.nullable().optional(),
 });
