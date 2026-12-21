@@ -24,7 +24,7 @@ Workers cannot run the `adkit` CLI. The AdKit API key is a credential that would
 4. **Directory data comes from the VPS.** A VPS script syncs AdKit projects, accounts and conversion actions into `adkit_directory` hourly. The wizard reads selects from that table, never from AdKit.
 5. **The executor has an allowlist.** Only `accounts list`, `conversions list`, `results list` and `conversions create` can run. Any other subcommand is rejected before a process is spawned.
 6. **Conversion actions are created with `--publish`.** This is the existing `conversion-sync.mjs` behavior.
-7. **`drain.mjs` stays frozen.** The executor is a separate script. ADR-0002 decision 4 and brief CO-4 are unchanged.
+7. **`drain.mjs` stays frozen.** The executor is a separate script. ADR-0002 decision 4 and brief CO-4 are unchanged. Superseded for the shipped drain by ADR-0008, which forks it.
 8. **Campaigns are drafts until an owner enables them.** Any campaign created through a job is created as a draft. Enabling a campaign is an owner action. No job kind enables, resumes or changes the budget of a campaign. Campaign creation UI is V2 and has its own spec.
 9. **A retried job does one thing.** A retry reuses the job's `idempotency_key`. The `UNIQUE` constraint on that key keeps one row, and on a duplicate-name error from AdKit the executor lists the account's conversion actions and adopts the existing id, as `conversion-sync.mjs` does today.
 10. **Stale data shows as "—".** Directory and spend data older than 2 hours is not shown as a number.

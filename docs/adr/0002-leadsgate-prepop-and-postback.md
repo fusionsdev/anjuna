@@ -18,7 +18,7 @@ The buyer is LeadsGate. V1 hands the visitor to LeadsGate with a prepop redirect
    - `payout` is parsed as a number; invalid or negative becomes 0; it is **clamped to 230** (USD, V1 `MAX_PAYOUT_USD`).
    - Every accepted postback is written to `postback_events`.
    - Every `soldLead` postback with payout > 0 (after the 230 clamp) also inserts a `conversion_uploads` row, idempotent per lead, whether or not the lead has a click ID. This is V1 parity (owner decision 2026-10-02, overriding the click-ID condition in brief CO-3).
-4. **Conversion delivery is the existing drain, unchanged.** `GET /api/conversions/pending` (leased rows including `brand` and `hostname`) and `POST /api/conversions/ack` (`uploaded` / `failed` / `deferred`, V1 backoff, `dead` after 6 attempts) keep the V1 contract byte-for-byte. The VPS `drain.mjs` → AdKit → Google Ads path is not modified; only its base URL changes to core.
+4. **Conversion delivery is the existing drain, unchanged.** `GET /api/conversions/pending` (leased rows including `brand` and `hostname`) and `POST /api/conversions/ack` (`uploaded` / `failed` / `deferred`, V1 backoff, `dead` after 6 attempts) keep the V1 contract byte-for-byte. The VPS `drain.mjs` → AdKit → Google Ads path is not modified; only its base URL changes to core. Superseded for the shipped drain by ADR-0008: the VPS runs the fork `scripts/drain/drain.mjs`.
 5. **Voluum is retired.** No Voluum tracking links, postbacks or click IDs anywhere in Anjuna.
 6. Postback and drain routes exist **only** on core, never on brand domains. Core has a WAF skip rule for `/api/postback` and `/api/conversions/*` (spike: Cloudflare returned 403 to non-browser user agents).
 
@@ -32,7 +32,7 @@ The page forwards only shared `BUYER_FIELDS` and the attribution aliases, with f
 
 The per-brand Google Ads route (account, conversion action, optional AdKit project) moved from a hand-edited `BRAND_ROUTING_JSON` on the VPS into `brand_runtime` (migration 0012). The owner edits it in the panel's money section; employees cannot. Core serves it at `GET /api/conversions/routing` with the drain token, as `{"<brand_id>": {"account", "conversionAction", "project"?}}`. A brand without both account and conversion action is left out, so the drain skips its rows and leaves them pending.
 
-`drain.mjs` is unchanged byte-for-byte. `scripts/drain/refresh-routing.mjs` writes the map to `routing.json` before each run, and `run.sh` (maimax cron) or `scheduler.mjs` (hstgr Docker) passes it as `BRAND_ROUTING_JSON`. A failed refresh keeps the last good file. An empty map is never exported, so a VPS on legacy single-account mode keeps it until a brand is routed. The `drain_route` checklist item ticks itself when core holds a complete route.
+`drain.mjs` is unchanged byte-for-byte (superseded for the shipped drain by ADR-0008; the V1 file stays the reference). `scripts/drain/refresh-routing.mjs` writes the map to `routing.json` before each run, and `run.sh` (maimax cron) or `scheduler.mjs` (hstgr Docker) passes it as `BRAND_ROUTING_JSON`. A failed refresh keeps the last good file. An empty map is never exported, so a VPS on legacy single-account mode keeps it until a brand is routed. The `drain_route` checklist item ticks itself when core holds a complete route.
 
 ## Consequences
 
