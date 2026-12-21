@@ -1,6 +1,6 @@
 # Per-brand Microsoft Ads conversion routing
 
-Date: 2026-12-21. Status: draft for owner review.
+Date: 2026-12-21. Status: approved by the owner on 2026-12-21.
 
 ## Intent
 
