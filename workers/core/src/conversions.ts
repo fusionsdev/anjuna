@@ -118,23 +118,46 @@ export async function handleConversionsPending(request: Request, env: Env): Prom
 
 /**
  * The drain's BRAND_ROUTING_JSON, built from the panel-edited brand_runtime columns. Keys are
- * brand_id, which drain.mjs matches against the pending row's `brand` (= leads.brand). A brand
- * without both account and conversion action is left out, so the drain skips its rows.
+ * brand_id, which drain.mjs matches against the pending row's `brand` (= leads.brand). An entry
+ * carries the Google pair (account + conversionAction, plus the optional AdKit project only
+ * alongside it) and/or `microsoft` (account + conversionName, optional project). Each half is
+ * emitted only when complete. A brand with neither half is left out, so the drain skips its rows.
  */
 export async function handleConversionsRouting(request: Request, env: Env): Promise<Response> {
   if (!await drainAuthorized(request, env)) return json({ status: "invalid", message: "Unauthorized" }, 401);
   const { results } = await env.LEADS.prepare(`
-    SELECT brand_id, google_ads_account, google_conversion_action, adkit_project FROM brand_runtime
-    WHERE google_ads_account IS NOT NULL AND google_conversion_action IS NOT NULL
+    SELECT brand_id, google_ads_account, google_conversion_action, adkit_project,
+           microsoft_ads_account, microsoft_conversion_name, microsoft_adkit_project
+    FROM brand_runtime
+    WHERE (google_ads_account IS NOT NULL AND google_conversion_action IS NOT NULL)
+       OR (microsoft_ads_account IS NOT NULL AND microsoft_conversion_name IS NOT NULL)
     ORDER BY brand_id`).all<{
-    brand_id: string; google_ads_account: string; google_conversion_action: string; adkit_project: string | null;
+    brand_id: string; google_ads_account: string | null; google_conversion_action: string | null;
+    adkit_project: string | null; microsoft_ads_account: string | null;
+    microsoft_conversion_name: string | null; microsoft_adkit_project: string | null;
   }>();
-  const routing: Record<string, { account: string; conversionAction: string; project?: string }> = {};
+  const routing: Record<string, {
+    account?: string; conversionAction?: string; project?: string;
+    microsoft?: { account: string; conversionName: string; project?: string };
+  }> = {};
   for (const row of results) {
     routing[row.brand_id] = {
-      account: row.google_ads_account,
-      conversionAction: row.google_conversion_action,
-      ...(row.adkit_project ? { project: row.adkit_project } : {}),
+      ...(row.google_ads_account && row.google_conversion_action
+        ? {
+          account: row.google_ads_account,
+          conversionAction: row.google_conversion_action,
+          ...(row.adkit_project ? { project: row.adkit_project } : {}),
+        }
+        : {}),
+      ...(row.microsoft_ads_account && row.microsoft_conversion_name
+        ? {
+          microsoft: {
+            account: row.microsoft_ads_account,
+            conversionName: row.microsoft_conversion_name,
+            ...(row.microsoft_adkit_project ? { project: row.microsoft_adkit_project } : {}),
+          },
+        }
+        : {}),
     };
   }
   return json(routing);
