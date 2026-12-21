@@ -141,6 +141,10 @@ export interface BrandRuntimeRow {
   google_ads_account: string | null;
   google_conversion_action: string | null;
   adkit_project: string | null;
+  /** Microsoft Ads drain route from the control panel; null = use the VPS env pair. */
+  microsoft_ads_account: string | null;
+  microsoft_conversion_name: string | null;
+  microsoft_adkit_project: string | null;
   /** listmonk list the mailing cron sends this brand's leads to; null = the tenant LISTMONK_LIST_MAP fallback. */
   listmonk_list_id: number | null;
   created_at: string;

@@ -5,8 +5,8 @@
  *   2. refresh /data/routing.json from core (a failure keeps the previous file),
  *      Then conversion-sync.mjs (FUS-384) creates missing conversion actions when the file is present;
  *      after a created or adopted action the routing refreshes again. A failure is logged and the tick continues.
- *   3. run the unchanged drain.mjs with BRAND_ROUTING_JSON from that file when it holds at least 1 brand.
- *      An empty map stays unset: drain.mjs would skip every row instead of using legacy single-account mode.
+ *   3. run the forked drain.mjs with BRAND_ROUTING_JSON from that file when it holds at least 1 brand.
+ *      An empty map stays unset. A map with no Google pair makes gclid rows use the legacy env pair.
  *   4. once an hour (55 minutes or more since the last start), run spend-sync.mjs (FUS-368), which
  *      copies ad spend from AdKit into core. A failure waits for the next hour.
  * Ticks never overlap: the next one is scheduled after the current one ends.

@@ -161,4 +161,18 @@ describe("scripts/drain/drain.mjs per-brand Microsoft routing", () => {
     });
     expect(r.acks).toEqual([{ lead_id: "lead-1", status: "uploaded" }]);
   });
+
+  it("logs a no-Google-route line for a Microsoft-only map and not when a Google pair exists", async () => {
+    const line = "[routing] no Google route in map: gclid rows use legacy GOOGLE_ADS_ACCOUNT";
+    const msOnly = await runDrain({
+      routing: { b: { microsoft: { account: "151234567", conversionName: "Sold lead" } } },
+      pending: [],
+    });
+    expect(msOnly.stdout).toContain(line);
+    const withGoogle = await runDrain({
+      routing: { b: { account: "4811219623", conversionAction: "7754587837" } },
+      pending: [],
+    });
+    expect(withGoogle.stdout).not.toContain(line);
+  });
 });

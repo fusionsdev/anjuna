@@ -120,6 +120,9 @@ if (BRAND_ROUTING_JSON) {
 const hasGooglePair = (e) => Boolean(e?.account && e?.conversionAction);
 const hasMicrosoftRoute = (e) => Boolean(e?.microsoft?.account && e?.microsoft?.conversionName);
 const googleEntryCount = brandRouting ? [...brandRouting.values()].filter(hasGooglePair).length : 0;
+if (brandRouting && googleEntryCount === 0) {
+  console.log("[routing] no Google route in map: gclid rows use legacy GOOGLE_ADS_ACCOUNT");
+}
 
 // Map entry for a row: tries the brand name, then the hostname, because a lead written before
 // `leads.brand` was populated still carries a hostname. Only entries passing `usable` count.
@@ -333,9 +336,9 @@ async function uploadOne(row) {
     if (!route) {
       // SKIPPED, not failed. A failure is acked, which burns one of six attempts and drops the
       // row into the dead-letter state within the hour — that is how $73 of real conversions
-      // were lost while the routing was wrong. A skipped row is left out of the ack entirely,
-      // so its claim lease simply expires and it returns to pending, intact, until the brand is
-      // mapped. Loud on every tick so an unmapped brand cannot sit here unnoticed.
+      // were lost while the routing was wrong. main acks a skipped row as "deferred", which
+      // returns it to pending with its attempt count unchanged, until the brand is mapped.
+      // Loud on every tick so an unmapped brand cannot sit here unnoticed.
       return {
         lead_id: row.lead_id,
         status: "skipped",

@@ -6,8 +6,8 @@
  *
  * Prints the file's JSON and exits 0 only when it parses to an object with at least 1 key.
  * Otherwise prints nothing and exits 1, and the caller leaves BRAND_ROUTING_JSON unset.
- * drain.mjs treats a set-but-empty map as "routing active, 0 keys" and skips every row, which
- * would switch off the legacy single-account mode (GOOGLE_ADS_ACCOUNT) a VPS may still use.
+ * An empty map is left unset so a VPS on legacy single-account mode (GOOGLE_ADS_ACCOUNT) keeps it.
+ * The forked drain.mjs also uses the legacy env pair for gclid rows when a map holds no Google pair.
  *
  * Plain Node 20, no dependencies. scheduler.mjs imports routingFromFile.
  */
