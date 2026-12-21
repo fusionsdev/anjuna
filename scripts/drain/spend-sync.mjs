@@ -229,8 +229,12 @@ export async function syncSpend({
   const headers = { Authorization: `Bearer ${token}` };
   const res = await fetchImpl(`${origin}/api/conversions/routing`, { headers, signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`routing: HTTP ${res.status}`);
-  const routing = await res.json();
-  if (routing === null || typeof routing !== "object" || Array.isArray(routing)) throw new Error("routing: not a JSON object");
+  const fullRouting = await res.json();
+  if (fullRouting === null || typeof fullRouting !== "object" || Array.isArray(fullRouting)) throw new Error("routing: not a JSON object");
+  // Spend comes from Google Ads only: brands without a full Google pair (Microsoft-only) are not synced.
+  const routing = Object.fromEntries(
+    Object.entries(fullRouting).filter(([, route]) => route && typeof route === "object" && route.account && route.conversionAction),
+  );
 
   // One accounts list per project for the whole run; null when the call failed or named no account.
   const currencyLists = new Map();

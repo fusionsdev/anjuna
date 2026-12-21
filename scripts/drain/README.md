@@ -1,6 +1,6 @@
 # Drain routing helpers
 
-Core serves the per-brand Google Ads route at `GET /api/conversions/routing` (drain token, header only). The owner edits it in the panel's money section (Google Ads account, conversion action, AdKit project). These helpers turn that response into the `BRAND_ROUTING_JSON` env that the unchanged `drain.mjs` already reads.
+Core serves the per-brand Google Ads route at `GET /api/conversions/routing` (drain token, header only). The owner edits it in the panel's money section (Google Ads account, conversion action, AdKit project). These helpers turn that response into the `BRAND_ROUTING_JSON` env that `drain.mjs` reads. An entry may also carry a `microsoft` route (`account`, `conversionName`, optional `project`) for msclkid rows; see [docs/runbooks/microsoft-routing.md](../../docs/runbooks/microsoft-routing.md).
 
 - `refresh-routing.mjs <out.json>` reads `FORM_BASE_URL` and `DRAIN_TOKEN`, validates the map, writes `<out.json>.tmp` and renames it. On failure it exits 1 and keeps the old file. Success prints `routing refreshed: N brand(s)`.
 - `run.sh` is the cron wrapper for the maimax VPS.
@@ -12,13 +12,17 @@ Core serves the per-brand Google Ads route at `GET /api/conversions/routing` (dr
 - `adkit-executor.mjs` runs the AdKit jobs the panel queues (panel redesign T9, ADR-0005). It reads `GET /api/adkit/jobs/pending`, claims each job with `POST /api/adkit/jobs/claim` (409 means another run holds it), runs it and posts the result or error to `POST /api/adkit/jobs/result` (drain token). Only `manage google` `accounts list`, `conversions list`, `results list`, the two `results campaigns` shapes below and `conversions create` can run; any other command is rejected before a process is spawned. `conversion_action.create` adopts the job's name when the account already has it, otherwise creates it with `--publish`, and adopts the existing id on a duplicate-name error. `terminal.run` (T13-6, the panel's AdKit Terminal) runs the stored argv once, only when `checkTerminalArgv` still accepts it for its mode (read: the list commands; draft: `campaigns create` without publish; publish: `conversions create` and a PAUSED `campaigns update`; an ENABLED update is refused, enabling goes through the caps on the campaigns page). Output is masked (click ids, tokens) and cut at 20 KB before it is posted, a failure is never retried, and an expired claim fails the job. The allowlist lives in `adkit-allowlist.mjs`, which the executor and core's `parseTerminalLine` both import, so panel and VPS accept the same lines. Not scheduled yet: the VPS install is an owner action (Wave 4).
 - `adkit-directory-sync.mjs` copies AdKit projects, Google Ads accounts (with currency) and conversion actions into core with `POST /api/adkit/directory/ingest` (drain token). It runs `adkit manage google accounts list --json [--project <p>]` for each project in `ADKIT_PROJECTS` (comma list; else `GOOGLE_PROJECT` / `ADKIT_PROJECT`) and `conversions list` per account. Core serves a row for 2 hours after its last sync, so the job must run hourly. Not scheduled yet: owner action (Wave 4).
 
-All of them need Node 20 or later and no npm packages. `drain.mjs` stays byte-for-byte the vendored V1 file (`packages/contracts/test/v1/drain.mjs`).
+All of them need Node 20 or later and no npm packages. The shipped drain is `scripts/drain/drain.mjs`; `packages/contracts/test/v1/drain.mjs` is the V1 reference.
 
-A brand appears in the map only when both account and conversion action are set. An empty map `{}` is written to `routing.json` but never exported: `drain.mjs` treats a set-but-empty `BRAND_ROUTING_JSON` as "routing active, 0 keys" and skips every gclid row. With no usable map the drain keeps whatever `.env` sets, including legacy single-account mode (`GOOGLE_ADS_ACCOUNT` + `GOOGLE_CONVERSION_ACTION`).
+A brand appears in the map when it has both a Google account and conversion action, a `microsoft` route, or both. An empty map `{}` is written to `routing.json` but never exported by `routing-env.mjs`. Route choice in `drain.mjs`:
+
+- gclid rows: when the map has no entry with both `account` and `conversionAction` (this includes `{}`), they use the legacy `GOOGLE_ADS_ACCOUNT` + `GOOGLE_CONVERSION_ACTION` env pair. Otherwise a brand with a Google pair uploads to it and a brand without one is deferred.
+- msclkid rows: the brand's `microsoft` route, else the `MICROSOFT_ACCOUNT` + `MICROSOFT_CONVERSION_NAME` env pair, else deferred.
+- `spend-sync.mjs` reads Google spend only and skips entries without a Google pair.
 
 ## maimax VPS (`/opt/drain`, cron)
 
-1. Copy `refresh-routing.mjs`, `routing-env.mjs`, `conversion-sync.mjs`, `spend-sync.mjs` and `run.sh` next to `drain.mjs` and `.env` in `/opt/drain`.
+1. Copy `drain.mjs`, `refresh-routing.mjs` and `spend-sync.mjs` together, plus `routing-env.mjs`, `conversion-sync.mjs` and `run.sh`, into `/opt/drain` next to `.env`.
 2. `chmod +x /opt/drain/run.sh`.
 3. `.env` keeps `FORM_BASE_URL` and `DRAIN_TOKEN`. Keep the old hand-edited `BRAND_ROUTING_JSON` until the first refresh succeeds; after that `routing.json` overrides it.
 4. Replace the crontab line that ran `node drain.mjs` with:
@@ -29,7 +33,7 @@ Set `NODE=/path/to/node` in the crontab line when cron's `PATH` has no `node`.
 
 ## hstgr Docker (`/app`, `/data`)
 
-1. Copy `refresh-routing.mjs`, `routing-env.mjs`, `conversion-sync.mjs`, `spend-sync.mjs` and `scheduler.mjs` into `/app` beside `drain.mjs`.
+1. Copy `drain.mjs`, `refresh-routing.mjs` and `spend-sync.mjs` together, plus `routing-env.mjs`, `conversion-sync.mjs` and `scheduler.mjs`, into `/app`.
 2. Mount a volume at `/data` so `routing.json` survives restarts.
 3. Container command: `node /app/scheduler.mjs`. Health check: `/tmp/heartbeat` younger than 15 minutes.
 4. Pass `FORM_BASE_URL` and `DRAIN_TOKEN` as container env, never baked into the image.
