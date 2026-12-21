@@ -27,7 +27,7 @@ After this change, the owner types each brand's Microsoft account, conversion go
 
 - A conversion uploaded to another brand's Microsoft account.
 - A conversion uploaded twice. One uploader (`drain.mjs`) handles every row.
-- Real conversions burned to `dead` while routing is wrong. A row with no usable route is skipped and stays pending, the rule V1 already applies to gclid rows.
+- Real conversions burned to `dead` because a brand has no route yet. A row with no usable route is skipped and acked as `deferred`, the rule V1 already applies to gclid rows. A route that exists but is wrong (bad goal name, wrong project) still returns `failed` and burns attempts, as in V1 (builder's call below).
 
 ## Constraints
 
@@ -54,7 +54,7 @@ New migration adds three nullable columns to `brand_runtime`, with CHECK constra
 
 | Column | Rule |
 |---|---|
-| `microsoft_ads_account` | 6 to 12 digits (same regex as `MicrosoftAdsAccount` in `brand-draft.ts`) |
+| `microsoft_ads_account` | 6 to 12 digits (same regex as `MicrosoftAdsAccount` in `brand-draft.ts`). This is the numeric Microsoft Ads Account ID, the `AccountId` V1 sends and `adkit status` lists under `microsoft.accounts[].id`. The alphanumeric "account number" shown in the Microsoft Ads UI is a different value and fails the regex. |
 | `microsoft_conversion_name` | 1 to 100 characters, no control characters, no leading or trailing space |
 | `microsoft_adkit_project` | same rule as `AdkitProject` |
 
@@ -87,15 +87,18 @@ New migration adds three nullable columns to `brand_runtime`, with CHECK constra
 - An msclkid row resolves its Microsoft route by `brand`, then `hostname`, with the same `normalizeKey` lookup as `resolveRoute`.
   - Route found: upload with that entry's account, conversion name and project (project falls back to `MICROSOFT_PROJECT`, then `ADKIT_PROJECT`, as today).
   - No route, env pair set: upload with the env values, as V1 does today.
-  - No route, no env pair: status `skipped` with a loud log line naming brand and hostname. V1 returns `failed` here; the change follows V1's own skip rule for unmapped gclid rows so the row returns to pending intact.
+  - No route, no env pair: status `skipped` with a loud log line naming brand and hostname. V1 acks skipped rows as `deferred`, which returns them to pending without counting an attempt. V1 returns `failed` here; the change follows V1's own skip rule for unmapped gclid rows.
 - A gclid row uses a map entry only when it has both `account` and `conversionAction`. An entry with only `microsoft` counts as no Google route, so the row is skipped as V1 does.
+- When the map holds no entry with a Google pair at all, gclid rows use the legacy env pair (`GOOGLE_ADS_ACCOUNT`, `GOOGLE_CONVERSION_ACTION`) as V1 does with no map. This keeps a host in legacy Google mode working when the map only carries Microsoft entries. With at least 1 Google entry, V1 per-brand rules hold and the env pair is ignored for gclid rows.
+- Microsoft errors from a real upload (top-level error or `PartialErrors`) stay `failed`, as in V1. Duplicate stays `uploaded`.
 - `msclkid` still wins when a row carries both click ids (V1 rule).
-- `refresh-routing.mjs` accepts the new entry shape: Google pair optional, `microsoft` object optional, at least one present, each validated. `routing-env.mjs` needs no change.
+- `refresh-routing.mjs` accepts the new entry shape: Google pair optional, `microsoft` object optional, at least one present, each validated. `routing-env.mjs` needs no change: the drain's Google legacy rule above covers a Microsoft-only map.
+- `spend-sync.mjs` reads the same routing response and expects `account` on every entry. It skips entries without the Google pair. Without this, a Microsoft-only brand becomes a fake account `undefined` and the hourly run exits 1.
 
 ### 5. Panel
 
 - The money section in `ConfigPanel.tsx` gets a Microsoft group with the three fields, validated with the contract schemas, saved with the same brand PATCH as the Google route fields (owner only).
-- The existing per-brand Microsoft account field, which saves to the brand profile through `PATCH /api/brands/:id/microsoft-ads`, is replaced by the new group. When the core column is empty and the profile holds a value, the field is prefilled with the profile value; the owner still clicks save.
+- The existing per-brand Microsoft account field, which saves to the brand profile through `PATCH /api/brands/:id/microsoft-ads`, is replaced by the new group. The field is never prefilled. When the core column is empty and the profile holds a value, a hint under the field shows that value; the owner types it to use it. The PATCH route and the profile value stay; nothing reads them for routing.
 - Field labels follow the panel's Thai plus English style, for example `บัญชี Microsoft Ads (Microsoft Ads account)`.
 - A short status line under the group says whether the brand is routed (both required fields set) or uses the env fallback.
 
@@ -107,7 +110,7 @@ New migration adds three nullable columns to `brand_runtime`, with CHECK constra
 ### Install order (owner, Wave 4)
 
 1. Apply the migration, deploy core, deploy the panel. The old `refresh-routing.mjs` accepts entries with an extra `microsoft` key, and the old `drain.mjs` ignores it. An entry with only `microsoft` fails the old validator, so the old helper keeps the last good `routing.json`.
-2. Copy the new `drain.mjs` and `refresh-routing.mjs` to the VPS.
+2. Copy the new `drain.mjs`, `refresh-routing.mjs` and `spend-sync.mjs` to the VPS. A Microsoft-only brand must not be saved before this step, because the old `spend-sync.mjs` fails on it.
 3. Fill each brand's Microsoft fields in the panel.
 4. Unset the VPS Microsoft env only once every Microsoft brand is routed.
 
@@ -115,9 +118,10 @@ New migration adds three nullable columns to `brand_runtime`, with CHECK constra
 
 - Migration: CHECK constraints accept and reject the edge values.
 - Core: routing map for Google only, Microsoft only, both, neither, and a partial Microsoft pair.
-- Drain, run against a local core stand-in like `packages/contracts/test/helpers.ts` does: msclkid row with a brand route, with env fallback, with neither (skipped, absent from the ack); gclid row of a Microsoft-only brand (skipped); row with both click ids. The fake AdKit records the `--account`, `--project` and `ConversionName` it receives.
+- Drain, run against a local core stand-in like `packages/contracts/test/helpers.ts` does: msclkid row with a brand route, with env fallback, with neither (acked as `deferred`); gclid row of a Microsoft-only brand when the map has another Google entry (`deferred`), gclid row with a Microsoft-only map and the legacy env pair (uploaded to the env account); row with both click ids. The fake AdKit records the `--account`, `--project` and `ConversionName` it receives.
 - `refresh-routing.mjs`: accepts the four valid shapes, rejects a bad Microsoft account or an empty conversion name.
-- Panel: the three fields save through PATCH; invalid input blocks save; prefill from the profile value.
+- `spend-sync.mjs`: a Microsoft-only entry is skipped and the run exits 0.
+- Panel: the three fields save through PATCH; invalid input blocks save; the profile value shows as a hint and never fills the field.
 - The V1 hash test still passes unchanged.
 
 ## Builder's calls
@@ -126,6 +130,8 @@ New migration adds three nullable columns to `brand_runtime`, with CHECK constra
 - Exact Thai copy of labels and the status line.
 - Whether the copy of `drain.mjs` gets a header comment listing its differences from V1.
 - Linear issue and branch name, per AGENTS.md.
+
+Calls made by the design author after the builder check (owner to confirm): Google legacy fallback when the map has no Google entry; `spend-sync.mjs` skips Microsoft-only entries; wrong-but-present Microsoft routes stay `failed`; no prefill from the profile value; the account field means the numeric Account ID.
 
 ## Proposed (out of scope)
 
