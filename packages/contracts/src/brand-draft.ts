@@ -4,7 +4,7 @@
  * `config_json.profile`. It never holds tenant-owned runtime routing (amount buckets, form route).
  */
 import { z } from "zod";
-import { isBrandClean, BrandName } from "./common.js";
+import { isBrandClean, BrandName, MicrosoftAdsAccount } from "./common.js";
 import { AdkitProject, GoogleAdsAccount, GoogleConversionAction } from "./admin-api.js";
 import { cleanKeyword } from "./runtime-config.js";
 import { SiteBrandName, SiteDescription, SiteTitle } from "./site-text.js";
@@ -74,9 +74,6 @@ const Disclosures = z
       ctx.addIssue({ code: "custom", path: ["unsupported_states"], message: `unsupported_states must include ${missing.join(", ")}` });
     }
   });
-
-/** Microsoft Ads account number: 6 to 12 digits. Informational: the drain does not read it. */
-export const MicrosoftAdsAccount = z.string().regex(/^\d{6,12}$/, "Invalid microsoft_ads_account");
 
 const Ads = z.strictObject({
   google_ads_account: GoogleAdsAccount.optional(),

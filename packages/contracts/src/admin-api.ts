@@ -25,7 +25,7 @@
  */
 import { TrafficBreakdownQuery, TrafficBreakdownResponse } from "./traffic.js";
 import { z } from "zod";
-import { AdkitProject, BrandId, GoogleAdsAccount, GoogleConversionAction, Hostname, ExperimentId, OpaqueToken, VariantId } from "./common.js";
+import { AdkitProject, BrandId, GoogleAdsAccount, GoogleConversionAction, Hostname, MicrosoftAdsAccount, MicrosoftConversionName, ExperimentId, OpaqueToken, VariantId } from "./common.js";
 import { ConversionSetupStateResponse } from "./conversion-setup.js";
 import {
   AdkitDirectoryResponse, AdkitJobCreateRequest, AdkitJobCreateResponse, CampaignJobCreateRequest, PanelCampaignsResponse,
@@ -220,6 +220,10 @@ export const BrandConfig = z.strictObject({
   google_ads_account: GoogleAdsAccount.nullable(),
   google_conversion_action: GoogleConversionAction.nullable(),
   adkit_project: AdkitProject.nullable(),
+  /** Microsoft Ads route. Core always sends these; optional keeps an older core parsing. */
+  microsoft_ads_account: MicrosoftAdsAccount.nullable().optional(),
+  microsoft_conversion_name: MicrosoftConversionName.nullable().optional(),
+  microsoft_adkit_project: AdkitProject.nullable().optional(),
   postback_token: PostbackTokenState,
   created_at: Timestamp,
   /** Pass back as `expected_updated_at` on PATCH for optimistic concurrency (409 when stale). */
@@ -247,6 +251,9 @@ export const BRAND_PATCH_FIELDS = [
   "google_ads_account",
   "google_conversion_action",
   "adkit_project",
+  "microsoft_ads_account",
+  "microsoft_conversion_name",
+  "microsoft_adkit_project",
   "rotate_postback_token",
   "theme",
 ] as const;
@@ -271,6 +278,9 @@ export const BrandPatchRequest = z
     google_ads_account: GoogleAdsAccount.nullable().optional(),
     google_conversion_action: GoogleConversionAction.nullable().optional(),
     adkit_project: AdkitProject.nullable().optional(),
+    microsoft_ads_account: MicrosoftAdsAccount.nullable().optional(),
+    microsoft_conversion_name: MicrosoftConversionName.nullable().optional(),
+    microsoft_adkit_project: AdkitProject.nullable().optional(),
     rotate_postback_token: z.literal(true).optional(),
     /** Null resets the brand to the template colors. */
     theme: BrandTheme.nullable().optional(),
@@ -279,6 +289,26 @@ export const BrandPatchRequest = z
   })
   .refine((p) => BRAND_PATCH_FIELDS.some((f) => p[f] !== undefined), "Patch changes nothing");
 export type BrandPatchRequest = z.infer<typeof BrandPatchRequest>;
+
+/** One entry of GET /api/conversions/routing: a Google pair, a Microsoft route, or both. */
+export const DrainRoutingEntry = z
+  .strictObject({
+    account: GoogleAdsAccount.optional(),
+    conversionAction: GoogleConversionAction.optional(),
+    project: AdkitProject.optional(),
+    microsoft: z
+      .strictObject({
+        account: MicrosoftAdsAccount,
+        conversionName: MicrosoftConversionName,
+        project: AdkitProject.optional(),
+      })
+      .optional(),
+  })
+  .refine((e) => (e.account === undefined) === (e.conversionAction === undefined), "account and conversionAction go together")
+  .refine((e) => e.account !== undefined || e.microsoft !== undefined, "Entry has no route");
+export type DrainRoutingEntry = z.infer<typeof DrainRoutingEntry>;
+export const DrainRoutingMap = z.record(BrandId, DrainRoutingEntry);
+export type DrainRoutingMap = z.infer<typeof DrainRoutingMap>;
 
 export const BrandPatchResponse = z.strictObject({
   brand: BrandConfig,
@@ -1250,7 +1280,7 @@ export const BRAND_PATCH_FIELD_GROUPS = {
   },
   money_routing: {
     min_role: "owner",
-    fields: ["aid", "prepop_base", "drain_key", "google_ads_account", "google_conversion_action", "adkit_project", "rotate_postback_token"],
+    fields: ["aid", "prepop_base", "drain_key", "google_ads_account", "google_conversion_action", "adkit_project", "microsoft_ads_account", "microsoft_conversion_name", "microsoft_adkit_project", "rotate_postback_token"],
     plan_action: "Set LeadsGate aid, postback token, drain key, prepop base",
   },
 } as const satisfies Record<string, { min_role: AdminRole; fields: readonly BrandPatchField[]; plan_action: string }>;
