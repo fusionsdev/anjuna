@@ -609,6 +609,30 @@ describe("drain route through the admin API", () => {
     expect(brand).toMatchObject({ ...route, adkit_project: null });
   });
 
+  it("lets the owner set, audit, validate and clear the Microsoft route", async () => {
+    const ms = { microsoft_ads_account: "151234567", microsoft_conversion_name: "Sold lead", microsoft_adkit_project: "scratchpaypaw" };
+    const keys = Object.keys(ms);
+    const unset = await GetBrandResponse.parse(await (await h.admin("/admin/brands/brand-b", owner)).json()).brand;
+    expect(unset).toMatchObject({ microsoft_ads_account: null, microsoft_conversion_name: null, microsoft_adkit_project: null });
+    const ok = await save(owner, ms);
+    expect(ok.status).toBe(200);
+    expect(BrandPatchResponse.parse(await ok.json())).toMatchObject({ changed: keys, brand: ms });
+    const audit = await h.factory.prepare("SELECT action, before_json, after_json FROM audit_log ORDER BY id DESC LIMIT 1")
+      .first<{ action: string; before_json: string; after_json: string }>();
+    expect(audit!.action).toBe("brand.update");
+    expect(JSON.parse(audit!.before_json)).toEqual({ microsoft_ads_account: null, microsoft_conversion_name: null, microsoft_adkit_project: null });
+    expect(JSON.parse(audit!.after_json)).toEqual(ms);
+    expect(GetBrandResponse.parse(await (await h.admin("/admin/brands/brand-b", employee)).json()).brand).toMatchObject(ms);
+
+    for (const bad of [{ microsoft_conversion_name: "lead " }, { microsoft_conversion_name: "a\nb" }, { microsoft_ads_account: "12345" },
+      { microsoft_adkit_project: "a/b" }]) {
+      expect((await save(owner, bad)).status, JSON.stringify(bad)).toBe(422);
+    }
+    expect((await save(employee, { microsoft_ads_account: "151234567" })).status).toBe(403);
+    const cleared = await save(owner, { microsoft_ads_account: null });
+    expect(BrandPatchResponse.parse(await cleared.json()).brand).toMatchObject({ ...ms, microsoft_ads_account: null });
+  });
+
   it("refuses an employee patch of the route and leaves the row unchanged", async () => {
     const stored = () => h.db.prepare(
       "SELECT google_ads_account, google_conversion_action, adkit_project, updated_at FROM brand_runtime WHERE brand_id = 'brand-b'",

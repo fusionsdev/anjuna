@@ -101,6 +101,9 @@ interface BrandRow {
   google_ads_account: string | null;
   google_conversion_action: string | null;
   adkit_project: string | null;
+  microsoft_ads_account: string | null;
+  microsoft_conversion_name: string | null;
+  microsoft_adkit_project: string | null;
   created_at: string;
   updated_at: string;
   form_version?: string | null;
@@ -278,6 +281,9 @@ function brandConfig(row: BrandRow, globalPostback = false): BrandConfig {
     google_ads_account: row.google_ads_account,
     google_conversion_action: row.google_conversion_action,
     adkit_project: row.adkit_project,
+    microsoft_ads_account: row.microsoft_ads_account,
+    microsoft_conversion_name: row.microsoft_conversion_name,
+    microsoft_adkit_project: row.microsoft_adkit_project,
     postback_token: row.postback_token_hash ? "set" : globalPostback ? "global" : "not_set",
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -295,7 +301,8 @@ function brandColumns(includeFormVersion: boolean, table = ""): string {
     "brand_id", "account", "hostnames", "drain_key", "postback_token_hash", "aid",
     "prepop_base", "amount_buckets", "flow_gate_mode", "paused", "ab_config_json",
     "keyword_default", "brand_name", "site_title", "site_description", "theme_json",
-    "google_ads_account", "google_conversion_action", "adkit_project", "created_at", "updated_at",
+    "google_ads_account", "google_conversion_action", "adkit_project",
+    "microsoft_ads_account", "microsoft_conversion_name", "microsoft_adkit_project", "created_at", "updated_at",
     ...(includeFormVersion ? ["form_version"] : []),
   ];
   return columns.map((column) => `${prefix}${column} AS ${column}`).join(", ");
@@ -444,6 +451,11 @@ async function patchBrand(
     ["google_conversion_action", "google_conversion_action", patch.google_conversion_action,
       before.google_conversion_action, patch.google_conversion_action],
     ["adkit_project", "adkit_project", patch.adkit_project, before.adkit_project, patch.adkit_project],
+    ["microsoft_ads_account", "microsoft_ads_account", patch.microsoft_ads_account, before.microsoft_ads_account, patch.microsoft_ads_account],
+    ["microsoft_conversion_name", "microsoft_conversion_name", patch.microsoft_conversion_name,
+      before.microsoft_conversion_name, patch.microsoft_conversion_name],
+    ["microsoft_adkit_project", "microsoft_adkit_project", patch.microsoft_adkit_project,
+      before.microsoft_adkit_project, patch.microsoft_adkit_project],
     ["theme", "theme_json", patch.theme, before.theme,
       patch.theme === undefined ? undefined : patch.theme === null ? null : JSON.stringify(patch.theme)],
   ];

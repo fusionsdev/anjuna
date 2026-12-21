@@ -317,6 +317,27 @@ describe("Anjuna additions", () => {
       await expect(insert({ brand_id: "brand-route-6", adkit_project: "a b" })).rejects.toThrow(/CHECK constraint failed/);
     });
 
+    it("stores the per-brand Microsoft route and enforces its shape (migration 0031)", async () => {
+      await insert({ brand_id: "ms-ok", microsoft_ads_account: "151234567", microsoft_conversion_name: "Sold lead", microsoft_adkit_project: "scratchpaypaw" });
+      expect(await env.DB.prepare("SELECT microsoft_ads_account, microsoft_conversion_name, microsoft_adkit_project FROM brand_runtime WHERE brand_id = 'ms-ok'").first())
+        .toEqual({ microsoft_ads_account: "151234567", microsoft_conversion_name: "Sold lead", microsoft_adkit_project: "scratchpaypaw" });
+      await insert({ brand_id: "ms-null" });
+      expect(await env.DB.prepare("SELECT microsoft_ads_account, microsoft_conversion_name, microsoft_adkit_project FROM brand_runtime WHERE brand_id = 'ms-null'").first())
+        .toEqual({ microsoft_ads_account: null, microsoft_conversion_name: null, microsoft_adkit_project: null });
+      const bad: Array<Record<string, unknown>> = [
+        { microsoft_ads_account: "12345" }, { microsoft_ads_account: "1234567890123" }, { microsoft_ads_account: "12345a7" },
+        { microsoft_conversion_name: "" }, { microsoft_conversion_name: " x" }, { microsoft_conversion_name: "x " },
+        { microsoft_conversion_name: "a\nb" }, { microsoft_conversion_name: "a\tb" }, { microsoft_conversion_name: "a\u007fb" },
+        { microsoft_conversion_name: "x".repeat(101) }, { microsoft_adkit_project: "a b" }, { microsoft_adkit_project: "" },
+        { microsoft_adkit_project: "p".repeat(65) },
+      ];
+      let n = 0;
+      for (const overrides of bad) {
+        await expect(insert({ brand_id: `ms-bad-${n++}`, ...overrides }), JSON.stringify(overrides)).rejects.toThrow(/CHECK constraint failed/);
+      }
+      await insert({ brand_id: "ms-name-100", microsoft_conversion_name: "x".repeat(100) });
+    });
+
     it("stores the per-brand listmonk list id: null by default, a positive integer otherwise", async () => {
       await insert({ brand_id: "brand-list" });
       expect(await env.DB.prepare("SELECT listmonk_list_id FROM brand_runtime WHERE brand_id = 'brand-list'").first()).toEqual({ listmonk_list_id: null });

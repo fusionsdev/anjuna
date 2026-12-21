@@ -39,6 +39,7 @@ export const LEADS_DB_MIGRATIONS = [
   "0028_traffic_ua_country.sql",
   "0029_alert_state.sql",
   "0030_notification_log.sql",
+  "0031_brand_microsoft_route.sql",
 ] as const;
 
 /** V1 source the baseline is ported from. */
@@ -140,6 +141,10 @@ export interface BrandRuntimeRow {
   google_ads_account: string | null;
   google_conversion_action: string | null;
   adkit_project: string | null;
+  /** Microsoft Ads drain route from the control panel; null = use the VPS env pair. */
+  microsoft_ads_account: string | null;
+  microsoft_conversion_name: string | null;
+  microsoft_adkit_project: string | null;
   /** listmonk list the mailing cron sends this brand's leads to; null = the tenant LISTMONK_LIST_MAP fallback. */
   listmonk_list_id: number | null;
   created_at: string;

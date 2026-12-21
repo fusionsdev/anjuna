@@ -140,54 +140,6 @@ describe("disclosures", () => {
   });
 });
 
-describe("Microsoft Ads account", () => {
-  const field = async () => {
-    const money = await within3(/เส้นทางเงิน/);
-    return { money, input: money.getByRole("textbox", { name: "บัญชี Microsoft Ads (Microsoft Ads account)" }) as HTMLInputElement, save: money.getByRole("button", { name: /Save Microsoft Ads account/ }) as HTMLButtonElement };
-  };
-
-  it("loads the stored account, validates 6 to 12 digits and saves it to the profile route, not to core", async () => {
-    microsoft = "123456";
-    panel();
-    const { input, save, money } = await field();
-    await waitFor(() => expect(input.value).toBe("123456"));
-    expect(save.disabled).toBe(true);
-    fireEvent.change(input, { target: { value: "12ab" } });
-    expect(save.disabled).toBe(true);
-    expect(money.getByText(/6 to 12 digits/, { selector: ".error" })).toBeTruthy();
-    fireEvent.change(input, { target: { value: " 987654321 " } });
-    expect(save.disabled).toBe(false);
-    fireEvent.click(save);
-    await waitFor(() => expect(sent("PATCH", "/api/brands/brand-a/microsoft-ads")).toHaveLength(1));
-    expect(sent("PATCH", "/api/brands/brand-a/microsoft-ads")[0]!.body).toEqual({ microsoft_ads_account: "987654321" });
-    expect(sent("PATCH", "/api/brands/brand-a")).toHaveLength(0);
-    await waitFor(() => expect(sent("GET", "/api/brands/brand-a/edit").length).toBeGreaterThan(1));
-    await waitFor(async () => expect((await field()).input.value).toBe("987654321"));
-  });
-
-  it("clears the account with an empty field", async () => {
-    microsoft = "123456";
-    panel();
-    const { input, save } = await field();
-    await waitFor(() => expect(input.value).toBe("123456"));
-    fireEvent.change(input, { target: { value: "" } });
-    fireEvent.click(save);
-    await waitFor(() => expect(sent("PATCH", "/api/brands/brand-a/microsoft-ads")[0]!.body).toEqual({ microsoft_ads_account: null }));
-  });
-
-  it("is read-only when the stored value could not be read, and not shown to an Employee", async () => {
-    routes.set("GET /api/brands/brand-a/edit", () => json({ error: "not_found" }, 404));
-    panel();
-    const { input, save } = await field();
-    await waitFor(() => expect(input.disabled).toBe(true));
-    expect(save.disabled).toBe(true);
-    cleanup();
-    panel(employee);
-    await heading("ข้อความหน้าเว็บ (Site text)");
-    expect(screen.queryByRole("textbox", { name: /Microsoft Ads/ })).toBeNull();
-  });
-});
-
 describe("logo and favicon", () => {
   const section = () => within3("โลโก้และไอคอน (Logo and favicon)");
   const png = (size = 12, name = "logo.png") => { const bytes = new Uint8Array(size); bytes.set([0x89, 0x50, 0x4e, 0x47]); return new File([bytes], name, { type: "image/png" }); };

@@ -142,6 +142,30 @@ describe("scripts/drain/spend-sync.mjs job", () => {
     ]);
   });
 
+  it("skips a Microsoft-only brand: no call for it, no undefined account, exit 0", async () => {
+    const mixed = {
+      a: { account: "1234567890", conversionAction: "5" },
+      b: { microsoft: { account: "151234567", conversionName: "Sold lead" } },
+      c: { project: "p_1", microsoft: { account: "151234567", conversionName: "Sold lead" } },
+    };
+    const calls: string[][] = [];
+    const fetchImpl = (async (url: string | URL | Request) =>
+      new URL(String(url)).pathname === "/api/conversions/routing" ? Response.json(mixed) : new Response("{}")) as unknown as typeof fetch;
+    const runAdkit = async (args: string[]) => {
+      calls.push(args);
+      return args[2] === "accounts" ? fixture("adkit-accounts-list.txt") : '{"results":[]}';
+    };
+    const errors: string[] = [];
+    const failures = await s.syncSpend({ baseUrl: "https://core.test", token: "tok", runAdkit, fetchImpl, log: () => {}, error: (m: string) => errors.push(m), now: new Date("2026-11-06T00:00:00Z") });
+    expect(failures).toBe(0);
+    expect(errors).toEqual([]);
+    const flat = calls.flat();
+    expect(flat).not.toContain("undefined");
+    expect(flat).not.toContain("151234567");
+    expect(calls.filter((a) => a[2] === "results").every((a) => a[a.indexOf("--account") + 1] === "1234567890")).toBe(true);
+    expect(calls.filter((a) => a[2] === "accounts")).toEqual([s.accountsListArgs(undefined)]);
+  });
+
   it("asks accounts list once per project however many brands share it", async () => {
     const shared = {
       "brand-a": { account: "4811219623", conversionAction: "1", project: "proj_a" },
@@ -232,7 +256,7 @@ describe("shared campaign spend", () => {
     const posts: { account: string; currency: string; utc_offset_minutes: number; rows: CampaignRow[] }[] = [];
     const logs: string[] = [];
     const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      if (!init?.method) return Response.json({ a: { account: "5381163935" }, b: { account: "5381163935" } });
+      if (!init?.method) return Response.json({ a: { account: "5381163935", conversionAction: "1" }, b: { account: "5381163935", conversionAction: "2" } });
       expect(String(url)).toBe("https://core.test/api/spend/campaign-ingest");
       expect(new Headers(init.headers).get("Authorization")).toBe("Bearer tok");
       posts.push(JSON.parse(String(init.body)));

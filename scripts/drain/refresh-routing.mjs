@@ -5,8 +5,8 @@
  *   node refresh-routing.mjs <out.json>
  *
  * Env: FORM_BASE_URL (core origin) and DRAIN_TOKEN, the same values drain.mjs reads.
- * GETs ${FORM_BASE_URL}/api/conversions/routing, checks every entry has a 10-digit account and a
- * digit conversion action, writes <out.json>.tmp and renames it over <out.json>.
+ * GETs ${FORM_BASE_URL}/api/conversions/routing, checks every entry has a Google pair (10-digit account
+ * and digit conversion action, both or neither) and/or a valid microsoft route, writes <out.json>.tmp and renames it over <out.json>.
  * On any failure it prints the reason to stderr, leaves <out.json> untouched and exits 1, so the
  * caller keeps draining with the last good routing.
  *
@@ -17,6 +17,12 @@ import { renameSync, writeFileSync, rmSync } from "node:fs";
 const ACCOUNT = /^\d{10}$/;
 const ACTION = /^\d{1,20}$/;
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
+const MS_ACCOUNT = /^\d{6,12}$/;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+function validConversionName(name) {
+  return typeof name === "string" && name.length >= 1 && name.length <= 100 && name === name.trim() && !CONTROL.test(name);
+}
 
 function fail(message) {
   console.error(`refresh-routing: ${message}`);
@@ -28,12 +34,28 @@ function invalidReason(map) {
   if (map === null || typeof map !== "object" || Array.isArray(map)) return "response is not a JSON object";
   for (const [key, route] of Object.entries(map)) {
     if (route === null || typeof route !== "object" || Array.isArray(route)) return `${key}: route is not an object`;
-    if (typeof route.account !== "string" || !ACCOUNT.test(route.account)) return `${key}: account is not 10 digits`;
-    if (typeof route.conversionAction !== "string" || !ACTION.test(route.conversionAction)) {
-      return `${key}: conversionAction is not digits`;
+    const hasAccount = route.account !== undefined;
+    const hasAction = route.conversionAction !== undefined;
+    if (hasAccount !== hasAction) return `${key}: account and conversionAction must be set together`;
+    if (hasAccount) {
+      if (typeof route.account !== "string" || !ACCOUNT.test(route.account)) return `${key}: account is not 10 digits`;
+      if (typeof route.conversionAction !== "string" || !ACTION.test(route.conversionAction)) {
+        return `${key}: conversionAction is not digits`;
+      }
     }
     if (route.project !== undefined && (typeof route.project !== "string" || !PROJECT.test(route.project))) {
       return `${key}: project is invalid`;
+    }
+    const ms = route.microsoft;
+    if (ms === undefined) {
+      if (!hasAccount) return `${key}: no Google pair and no microsoft route`;
+      continue;
+    }
+    if (ms === null || typeof ms !== "object" || Array.isArray(ms)) return `${key}: microsoft is not an object`;
+    if (typeof ms.account !== "string" || !MS_ACCOUNT.test(ms.account)) return `${key}: microsoft.account is not 6 to 12 digits`;
+    if (!validConversionName(ms.conversionName)) return `${key}: microsoft.conversionName is invalid`;
+    if (ms.project !== undefined && (typeof ms.project !== "string" || !PROJECT.test(ms.project))) {
+      return `${key}: microsoft.project is invalid`;
     }
   }
   return null;

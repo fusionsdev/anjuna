@@ -75,6 +75,26 @@ describe("scripts/drain/refresh-routing.mjs", () => {
     expect(authorizations).toEqual([`Bearer ${TOKEN}`]);
   });
 
+  it("accepts a Microsoft-only entry", async () => {
+    const map = { b: { microsoft: { account: "151234567", conversionName: "Sold lead" } } };
+    reply = { status: 200, body: JSON.stringify(map) };
+    const out = await withOldFile();
+    const run = await refresh(out);
+    expect(run).toMatchObject({ code: 0, stderr: "" });
+    expect(run.stdout.trim()).toBe("routing refreshed: 1 brand(s)");
+    expect(JSON.parse(await readFile(out, "utf8"))).toEqual(map);
+  });
+
+  it("accepts Google plus Microsoft and a Google project beside a Microsoft route", async () => {
+    const map = {
+      a: { account: "1234567890", conversionAction: "1", microsoft: { account: "151234567", conversionName: "Sold lead", project: "p_1" } },
+      b: { project: "proj", microsoft: { account: "151234567", conversionName: "Sold lead" } },
+    };
+    reply = { status: 200, body: JSON.stringify(map) };
+    const out = await withOldFile();
+    expect(await refresh(out)).toMatchObject({ code: 0, stderr: "" });
+  });
+
   it("leaves the old file and exits 1 on 401", async () => {
     reply = { status: 200, body: "{}" };
     const out = await withOldFile();
@@ -94,19 +114,25 @@ describe("scripts/drain/refresh-routing.mjs", () => {
     await expectUntouched(out);
   });
 
-  it.each([
+  it.each<[string, string, string?]>([
     ["an array", "[]"],
     ["a 9-digit account", '{"b":{"account":"123456789","conversionAction":"1"}}'],
     ["a dashed account", '{"b":{"account":"123-456-7890","conversionAction":"1"}}'],
     ["a non-digit action", '{"b":{"account":"1234567890","conversionAction":"12a"}}'],
     ["a missing action", '{"b":{"account":"1234567890"}}'],
     ["an invalid project", '{"b":{"account":"1234567890","conversionAction":"1","project":"a b"}}'],
-  ])("leaves the old file and exits 1 on %s", async (_name, body) => {
+    ["a short Microsoft account", '{"b":{"microsoft":{"account":"12","conversionName":"x"}}}', "b: microsoft.account is not 6 to 12 digits"],
+    ["a trailing-space conversion name", '{"b":{"microsoft":{"account":"151234567","conversionName":"x "}}}', "b: microsoft.conversionName is invalid"],
+    ["a newline in the conversion name", '{"b":{"microsoft":{"account":"151234567","conversionName":"a\\nb"}}}', "b: microsoft.conversionName is invalid"],
+    ["an empty entry", '{"b":{}}', "b: no Google pair and no microsoft route"],
+    ["a lone Google account", '{"b":{"account":"1234567890","microsoft":{"account":"151234567","conversionName":"x"}}}', "b: account and conversionAction must be set together"],
+  ])("leaves the old file and exits 1 on %s", async (_name, body, message) => {
     reply = { status: 200, body };
     const out = await withOldFile();
     const run = await refresh(out);
     expect(run.code).toBe(1);
     expect(run.stderr).toMatch(/^refresh-routing: /);
+    if (message) expect(run.stderr).toContain(message);
     await expectUntouched(out);
   });
 

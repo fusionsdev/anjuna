@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { DrainRoutingMap } from "@anjuna/contracts";
 import { createHarness, DRAIN_TOKEN, fixtureText, goldenRows, runRealDrain, type Harness } from "./helpers.js";
 
 let h: Harness;
@@ -112,6 +113,10 @@ describe("GET /api/conversions/routing (BRAND_ROUTING_JSON served by core)", () 
     h.db.prepare(`UPDATE brand_runtime SET google_ads_account = ?1, google_conversion_action = ?2, adkit_project = ?3
       WHERE brand_id = ?4`).bind(account, action, project, brand).run();
 
+  const setMicrosoft = (brand: string, account: string | null, name: string | null, project: string | null = null) =>
+    h.db.prepare(`UPDATE brand_runtime SET microsoft_ads_account = ?1, microsoft_conversion_name = ?2,
+      microsoft_adkit_project = ?3 WHERE brand_id = ?4`).bind(account, name, project, brand).run();
+
   it("returns 401 with the pending route's body when the token is missing or wrong", async () => {
     for (const authorization of ["", "Bearer wrong"]) {
       const response = await h.request("/api/conversions/routing", { headers: { Authorization: authorization } });
@@ -133,6 +138,27 @@ describe("GET /api/conversions/routing (BRAND_ROUTING_JSON served by core)", () 
       "brand-a": { account: "4811219623", conversionAction: "7754587837", project: "proj_a" },
       "brand-b": { account: "1234567890", conversionAction: "42" },
     });
+  });
+
+  it("serves the Microsoft route per brand, and drops a half-set one", async () => {
+    for (const id of ["brand-a", "brand-b", "brand-c", "brand-d", "brand-e", "brand-f"]) await h.seedBrand(id, `token-${id}`);
+    await setRoute("brand-a", "1111111111", "11");
+    await setMicrosoft("brand-b", "222222222", "Sold Lead", "proj_b");
+    await setRoute("brand-b", null, null, "proj_google_ignored");
+    await setRoute("brand-c", "3333333333", "33", "proj_c");
+    await setMicrosoft("brand-c", "333333333", "Sold Lead");
+    await setMicrosoft("brand-e", "555555555", null);
+    await setMicrosoft("brand-f", null, "Sold Lead");
+    const body = await (await routing()).json();
+    expect(body).toEqual({
+      "brand-a": { account: "1111111111", conversionAction: "11" },
+      "brand-b": { microsoft: { account: "222222222", conversionName: "Sold Lead", project: "proj_b" } },
+      "brand-c": {
+        account: "3333333333", conversionAction: "33", project: "proj_c",
+        microsoft: { account: "333333333", conversionName: "Sold Lead" },
+      },
+    });
+    expect(DrainRoutingMap.safeParse(body).success).toBe(true);
   });
 
   it("returns an empty object when no brand has a route", async () => {

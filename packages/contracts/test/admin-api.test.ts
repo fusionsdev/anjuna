@@ -13,6 +13,8 @@ import {
   AlertsQuery,
   AlertsReportResponse,
   ClientErrorsResponse,
+  DrainRoutingEntry,
+  MicrosoftConversionName,
   TrafficReportResponse,
   adminContextFromHeaders,
   adminContextToHeaders,
@@ -682,6 +684,43 @@ describe("leads, export and suppressions (FUS-376)", () => {
   it("the audit action list names the four PII actions", () => {
     for (const a of ["pii.lead_view", "pii.lead_export", "lead.export", "pii.suppression_search"]) {
       expect(ADMIN_AUDIT_ACTIONS).toContain(a);
+    }
+  });
+});
+
+describe("Microsoft routing contract", () => {
+  it("MicrosoftConversionName accepts valid names", () => {
+    for (const v of ["Sold lead", "a", "x".repeat(100)]) expect(MicrosoftConversionName.safeParse(v).success).toBe(true);
+  });
+  it("MicrosoftConversionName rejects empty, padded, control and long names", () => {
+    for (const v of ["", " lead", "lead ", "a\nb", "x".repeat(101)]) expect(MicrosoftConversionName.safeParse(v).success).toBe(false);
+  });
+  it("BrandPatchRequest takes the three Microsoft fields", () => {
+    expect(
+      BrandPatchRequest.safeParse({
+        microsoft_ads_account: "151234567",
+        microsoft_conversion_name: "Sold lead",
+        microsoft_adkit_project: "scratchpaypaw",
+      }).success,
+    ).toBe(true);
+    expect(BrandPatchRequest.safeParse({ microsoft_ads_account: "F1234ABC" }).success).toBe(false);
+    expect(BrandPatchRequest.safeParse({ microsoft_conversion_name: "lead " }).success).toBe(false);
+  });
+  it("DrainRoutingEntry accepts Google only, Microsoft only, both", () => {
+    const ms = { account: "151234567", conversionName: "Sold lead" };
+    expect(DrainRoutingEntry.safeParse({ account: "1234567890", conversionAction: "99", project: "p" }).success).toBe(true);
+    expect(DrainRoutingEntry.safeParse({ microsoft: ms }).success).toBe(true);
+    expect(DrainRoutingEntry.safeParse({ account: "1234567890", conversionAction: "99", microsoft: { ...ms, project: "p" } }).success).toBe(true);
+  });
+  it("DrainRoutingEntry rejects empty, half Google and half Microsoft", () => {
+    expect(DrainRoutingEntry.safeParse({}).success).toBe(false);
+    expect(DrainRoutingEntry.safeParse({ account: "1234567890" }).success).toBe(false);
+    expect(DrainRoutingEntry.safeParse({ microsoft: { account: "151234567" } }).success).toBe(false);
+  });
+  it("money_routing group lists the three fields", () => {
+    for (const f of ["microsoft_ads_account", "microsoft_conversion_name", "microsoft_adkit_project"] as const) {
+      expect(BRAND_PATCH_FIELD_GROUPS.money_routing.fields).toContain(f);
+      expect(BRAND_PATCH_FIELDS).toContain(f);
     }
   });
 });

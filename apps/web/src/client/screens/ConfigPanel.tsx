@@ -1,5 +1,5 @@
 import {
-  AdkitProject, BRAND_PATCH_FIELD_GROUPS, GoogleAdsAccount, GoogleConversionAction, MicrosoftAdsAccount, SITE_TEXT_LIMITS,
+  AdkitProject, BRAND_PATCH_FIELD_GROUPS, GoogleAdsAccount, GoogleConversionAction, MicrosoftAdsAccount, MicrosoftConversionName, SITE_TEXT_LIMITS,
   SiteBrandName, SiteDescription, SiteTitle, roleAtLeast,
   CONVERSION_SETUP_MAX_ATTEMPTS, type BrandConfig, type BrandPatchRequest, type ConversionSetupState, type FlowGateMode, type TemplateTextDefaults,
 } from "@anjuna/contracts";
@@ -165,7 +165,6 @@ export function ConfigPanel({ me, brandId, brandName, onClose, onChanged, onOper
           key={`m${brand.updated_at}${edit ? edit.microsoft_ads_account ?? "-" : "?"}`}
           brand={brand}
           microsoft={edit ? edit.microsoft_ads_account : undefined}
-          onSaveMicrosoft={async (account) => { if (await act(() => api.setMicrosoftAds(brandId, account), "บันทึกบัญชี Microsoft Ads แล้ว (Microsoft Ads account saved)")) await loadEdit(); }}
           onSave={(m) => save(m)}
           onRotate={async () => {
             const ok = await confirm({
@@ -269,11 +268,25 @@ function ConversionSetupLine({ setup }: { setup: ConversionSetupState | null }) 
   return <div role="status" className={`small ${setup.status === "failed" ? "error" : "muted"}`}>{text}</div>;
 }
 
-/** microsoft: undefined while it loads or when it could not be read; null = not set. It lives in the brand profile, not in core, so the drain never reads it. */
-function MoneySection({ brand, microsoft, onSave, onSaveMicrosoft, onRotate }: { brand: BrandConfig; microsoft: string | null | undefined; onSave: (m: BrandPatchRequest) => void; onSaveMicrosoft: (account: string | null) => void; onRotate: () => void }) {
-  const [ms, setMs] = useState(microsoft ?? "");
-  const msValue = ms.trim() === "" ? null : ms.trim();
-  const msInvalid = msValue !== null && !MicrosoftAdsAccount.safeParse(msValue).success;
+type MsField = "microsoft_ads_account" | "microsoft_conversion_name" | "microsoft_adkit_project";
+/** Microsoft route served to the drain. The goal name is not trimmed: a trailing space must fail validation, not be hidden. */
+const MS_ROUTE_FIELDS: { field: MsField; label: string; schema: { safeParse: (v: unknown) => { success: boolean } }; trim: boolean; error: string }[] = [
+  { field: "microsoft_ads_account", label: "บัญชี Microsoft Ads (Microsoft Ads Account ID)", schema: MicrosoftAdsAccount, trim: true, error: "ต้องเป็นเลข 6 ถึง 12 หลัก (6 to 12 digits)" },
+  { field: "microsoft_conversion_name", label: "ชื่อ conversion goal (Conversion goal name)", schema: MicrosoftConversionName, trim: false, error: "ชื่อ goal ยาว 1–100 ตัว ไม่มีช่องว่างหน้าหลัง ไม่มีอักขระควบคุม (Goal name: 1 to 100 characters, no leading or trailing space, no control characters)" },
+  { field: "microsoft_adkit_project", label: "โปรเจกต์ AdKit ฝั่ง Microsoft (Microsoft AdKit project)", schema: AdkitProject, trim: true, error: "โปรเจกต์ใช้ A-Z 0-9 _ - ไม่เกิน 64 ตัว (Project: A-Z 0-9 _ -, up to 64)" },
+];
+
+/** microsoft: the old profile value, shown only as a hint while the core field is empty. undefined while it loads or when it could not be read. */
+function MoneySection({ brand, microsoft, onSave, onRotate }: { brand: BrandConfig; microsoft: string | null | undefined; onSave: (m: BrandPatchRequest) => void; onRotate: () => void }) {
+  const [ms, setMs] = useState<Record<MsField, string>>({
+    microsoft_ads_account: brand.microsoft_ads_account ?? "",
+    microsoft_conversion_name: brand.microsoft_conversion_name ?? "",
+    microsoft_adkit_project: brand.microsoft_adkit_project ?? "",
+  });
+  const msValue = (field: MsField, trim: boolean) => { const v = trim ? ms[field].trim() : ms[field]; return v === "" ? null : v; };
+  const msInvalid = MS_ROUTE_FIELDS.filter(({ field, schema, trim }) => { const v = msValue(field, trim); return v !== null && !schema.safeParse(v).success; });
+  const msChanged = MS_ROUTE_FIELDS.filter(({ field, trim }) => msValue(field, trim) !== (brand[field] ?? null));
+  const msRouted = !!brand.microsoft_ads_account && !!brand.microsoft_conversion_name;
   const [aid, setAid] = useState(brand.aid);
   const [prepop, setPrepop] = useState(brand.prepop_base);
   const [drain, setDrain] = useState(brand.drain_key);
@@ -323,22 +336,26 @@ function MoneySection({ brand, microsoft, onSave, onSaveMicrosoft, onRotate }: {
       >
         บันทึก (Save)
       </button>
-      <label>
-        บัญชี Microsoft Ads (Microsoft Ads account)
-        <input
-          value={ms}
-          inputMode="numeric"
-          disabled={microsoft === undefined}
-          aria-invalid={msInvalid || undefined}
-          placeholder={microsoft === undefined ? "ไม่สามารถอ่านค่าได้ (Not available)" : "6–12 หลัก (6 to 12 digits)"}
-          onChange={(e) => setMs(e.target.value)}
-        />
-      </label>
-      {msInvalid && <div className="error small">ต้องเป็นเลข 6 ถึง 12 หลัก (6 to 12 digits)</div>}
+      {MS_ROUTE_FIELDS.map(({ field, label }) => (
+        <label key={field}>
+          {label}
+          <input
+            value={ms[field]}
+            aria-invalid={msInvalid.some((f) => f.field === field) || undefined}
+            onChange={(e) => setMs({ ...ms, [field]: e.target.value })}
+          />
+        </label>
+      ))}
+      {msInvalid.map(({ field, error }) => <div key={field} className="error small">{error}</div>)}
+      {!brand.microsoft_ads_account && microsoft && <div className="muted small">ค่าเดิมในโปรไฟล์: {microsoft} (Old profile value)</div>}
       <div className="row split">
-        <span className="muted small">เก็บในโปรไฟล์แบรนด์ ไม่ส่งให้ drain (Stored in the brand profile, the drain does not read it)</span>
-        <button className="btn pri" disabled={microsoft === undefined || msInvalid || msValue === microsoft} onClick={() => onSaveMicrosoft(msValue)}>
-          บันทึกบัญชี Microsoft Ads (Save Microsoft Ads account)
+        <span className="muted small" role="status">{msRouted ? "ส่ง conversion เข้าบัญชีของแบรนด์นี้ (Routed to this brand's account)" : "ใช้บัญชีกลางบน VPS ถ้าตั้งไว้ (Uses the VPS env account, if set)"}</span>
+        <button
+          className="btn pri"
+          disabled={msInvalid.length > 0 || msChanged.length === 0}
+          onClick={() => onSave(Object.fromEntries(msChanged.map(({ field, trim }) => [field, msValue(field, trim)])))}
+        >
+          บันทึกเส้นทาง Microsoft (Save Microsoft route)
         </button>
       </div>
       <div className="row split">

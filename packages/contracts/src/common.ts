@@ -52,3 +52,14 @@ export const GoogleAdsAccount = z.string().regex(/^\d{10}$/, "Invalid google_ads
 export const GoogleConversionAction = z.string().regex(/^\d{1,20}$/, "Invalid google_conversion_action");
 /** AdKit project that owns the Google Ads account (the drain's `--project`). */
 export const AdkitProject = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "Invalid adkit_project");
+
+/** Microsoft Ads account number: 6 to 12 digits. */
+export const MicrosoftAdsAccount = z.string().regex(/^\d{6,12}$/, "Invalid microsoft_ads_account");
+
+/** Microsoft Ads goal name: 1 to 100 characters, no control characters, no leading or trailing space. */
+export const MicrosoftConversionName = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine((v) => v === v.trim(), "Invalid microsoft_conversion_name")
+  .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "Invalid microsoft_conversion_name");
