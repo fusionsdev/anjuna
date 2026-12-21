@@ -7,4 +7,7 @@ Each brand's msclkid conversions upload to that brand's own Microsoft Ads accoun
 3. Fill each brand's Microsoft fields in the panel.
 4. Unset the VPS Microsoft env only once every Microsoft brand is routed.
 
-Check after step 2: the drain log prints `[routing] per-brand routing active` and a Microsoft brand's row logs `uploaded`.
+Checks in the drain log (`scripts/drain/drain.mjs` prints these strings):
+
+- After step 2: a run prints `[routing] per-brand routing active for N brand key(s)`.
+- After step 3: a run that drains a routed Microsoft brand's row prints the summary `uploaded=N failed=N skipped=N acked=N` with `uploaded=` at 1 or more and `failed=0`. It prints no `SKIP: <lead_id> no Microsoft route for brand=<brand> hostname=<hostname>` line.
