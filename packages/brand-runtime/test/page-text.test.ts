@@ -69,6 +69,14 @@ describe("renderPageText", () => {
     expect(out).toBe("<p>About <span data-brand>Smith &amp; Sons &lt;Co&gt;</span> and Harbor Coast.</p>");
   });
 
+  it("rewrites the landing submit button from profile.copy.cta and leaves other buttons alone", async () => {
+    const page = '<form data-cta method="get" action="/go"><button type="submit">Get Offer Now</button></form><button type="button">Check availability</button>';
+    const { "index.html": index } = await render({ brand_name: "BearLendNow", profile: { copy: { cta: "Check Your Options" } } }, { "index.html": page });
+    expect(index).toContain('<button type="submit">Check Your Options</button>');
+    expect(index).toContain('<button type="button">Check availability</button>');
+    expect(index).not.toContain("Get Offer Now");
+  });
+
   it("refuses copy that breaks the copy rules, as the install does", async () => {
     await expect(render({ ...WIZARD_DEMO, profile: { copy: { h1: "No keyword slot here" } } })).rejects.toBeInstanceOf(PageCopyError);
     await expect(render({ ...WIZARD_DEMO, profile: { copy: { cta: "Get Personal Loans" } } })).rejects.toThrow(/personal loan/);

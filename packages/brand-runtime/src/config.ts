@@ -8,6 +8,7 @@ import type { CoreClient, FetchBinding } from "./core-client.js";
 export const LEGAL_PATHS = ["/privacy", "/terms", "/disclosures", "/do-not-sell"] as const;
 export const STATIC_PREFIXES = ["/_f/assets/", "/assets/", "/_astro/"] as const;
 export const STATIC_FILES = ["/favicon.ico", "/favicon.svg"] as const;
+export const SITEMAP_PATH = "/sitemap.xml";
 
 /**
  * Catch unknown routes in the Worker, excluding only certified public asset directories. The favicon files are not
@@ -51,7 +52,7 @@ export const BrandSettings = z.object({
     ctx.addIssue({ code: "custom", path: ["ab_config"], message: "Experiment identifiers must be brand clean" });
   }
   const paths = Object.values(settings.proxies).filter((path): path is string => path !== undefined);
-  const reserved = ["/go", "/apply", "/api", "/_f", "/assets", "/_astro", ...LEGAL_PATHS, ...ASSET_FILES, settings.formRoute];
+  const reserved = ["/go", "/apply", "/api", "/_f", "/assets", "/_astro", SITEMAP_PATH, ...LEGAL_PATHS, ...ASSET_FILES, settings.formRoute];
   const overlaps = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
   for (const path of paths) {
     if (path.endsWith("/") || path.includes("//") || !isBrandClean(path) || reserved.some((item) => overlaps(path, item))) {

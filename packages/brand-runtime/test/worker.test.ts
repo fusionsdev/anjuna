@@ -11,7 +11,7 @@ describe("route allowlist", () => {
     expect(await response.text()).toBe("Not Found");
     expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
   });
-  it.each(["/", "/privacy", "/privacy/", "/terms", "/disclosures", "/do-not-sell", "/_f/assets/app.js", "/assets/app.js", "/_astro/app.js", "/favicon.svg", "/api/health", "/contact", "/contact/", "/e-sign-consent/"])("serves allowed GET %s", async (path) => {
+  it.each(["/", "/privacy", "/privacy/", "/terms", "/disclosures", "/do-not-sell", "/_f/assets/app.js", "/assets/app.js", "/_astro/app.js", "/favicon.svg", "/api/health", "/contact", "/contact/", "/e-sign-consent/", "/sitemap.xml"])("serves allowed GET %s", async (path) => {
     expect((await setup().get(path)).status).toBe(200);
   });
   it.each([["POST", "/"], ["DELETE", "/go"], ["GET", "/api/leads"], ["GET", "/_e"], ["POST", "/_f/assets/app.js"]])("rejects %s %s uniformly", async (method, path) => {

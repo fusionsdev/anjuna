@@ -168,10 +168,10 @@ describe("site text", () => {
     const { get, core } = site({ assets });
     core.settings = live({ brand_name: "Quick Funds", site_title: "Quick Funds | Check Options", site_description: null });
     const index = await (await get("/")).text();
-    expect(index).toContain("<head><title>Quick Funds | Check Options</title></head>");
+    expect(index).toContain("<head><title>Quick Funds | Check Options</title>");
     expect(index).toContain(svg);
     const privacy = await (await get("/privacy")).text();
-    expect(privacy).toContain("<head><title>Privacy Policy | Quick Funds</title></head>");
+    expect(privacy).toContain("<head><title>Privacy Policy | Quick Funds</title>");
     expect(privacy).toContain(svg);
   });
 
@@ -215,7 +215,7 @@ describe("site text", () => {
 
 describe("label: the brand's own keyword in the title and description", () => {
   const LABEL = "Vet Payment Plans";
-  const NO_LABEL_HTML = '<!doctype html><html><head><title>Brand A | Funding Options</title><meta name="description" content="Harbor helps you compare."><meta property="og:title" content="Brand A | Funding Options"><meta property="og:description" content="Harbor helps you compare."></head><body><header><a href="/" data-brand>Brand A</a></header><h1><span data-kw>Brand A</span></h1><form data-cta method="get" action="/go"><input name="zip"></form><footer><span data-brand>Brand A</span></footer></body></html>';
+  const NO_LABEL_HTML = '<!doctype html><html><head><title>Brand A | Funding Options</title><meta name="description" content="Harbor helps you compare."><meta property="og:title" content="Brand A | Funding Options"><meta property="og:description" content="Harbor helps you compare."><link rel="canonical" href="https://brand-a.example/"><meta property="og:type" content="website"><meta property="og:url" content="https://brand-a.example/"></head><body><header><a href="/" data-brand>Brand A</a></header><h1><span data-kw>Brand A</span></h1><form data-cta method="get" action="/go"><input name="zip"></form><footer><span data-brand>Brand A</span></footer></body></html>';
   // The URL keyword rides in exactly one place, the CTA form's hidden keyword input (so /go can carry it to the form).
   // The helper asserts that input is the only one, then removes only it: any other byte holding the keyword stays in the HTML.
   const withoutKeywordInput = (html: string, urlKeyword: string | null) => {
@@ -310,7 +310,8 @@ describe("label: the brand's own keyword in the title and description", () => {
   it("adds no description tag when the template has none", async () => {
     const html = await (await withIndex(page("<title>T</title>")).get("/?keyword=x")).text();
     expect(html).toContain(`<title>${LABEL} | Brand A</title>`);
-    expect(html).not.toContain("<meta");
+    expect(html).not.toContain('name="description"');
+    expect(html).not.toContain("og:description");
   });
 
   it("changes only the index page: other pages and the form are untouched", async () => {

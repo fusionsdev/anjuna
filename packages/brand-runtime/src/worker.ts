@@ -6,10 +6,11 @@ import {
 import { assignVariant, type Assignment } from "./assignment.js";
 import { assetResponse, createAssetCache, initialResponse } from "./brand-assets.js";
 import { APPLY_HTML } from "./apply.js";
-import { BrandSettings, LEGAL_PATHS, STATIC_FILES, STATIC_PREFIXES, type BrandConfigSource, type BrandWorkerConfig } from "./config.js";
+import { BrandSettings, LEGAL_PATHS, SITEMAP_PATH, STATIC_FILES, STATIC_PREFIXES, type BrandConfigSource, type BrandWorkerConfig } from "./config.js";
 import { CoreError, withCoreTimeout, type AnalyticsKind, type CoreResult, type SubmitContext } from "./core-client.js";
 import { createSettingsCache } from "./settings-cache.js";
 import { applySiteText, effectiveSiteText, type EffectiveSiteText } from "./site-text.js";
+import { applySeo, seoFields, sitemapAssetPath, sitemapXml, SITEMAP_PATHS } from "./seo.js";
 import { cookie, json, notFound, PayloadTooLarge, readCappedBody, readCookie, redirect } from "./http.js";
 
 const PAUSE_HTML = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Temporarily unavailable</title><h1>Temporarily unavailable</h1><p>Please try again later.</p></html>';
@@ -109,10 +110,11 @@ const TEMPLATE_PAGE = /^\/([a-z0-9][a-z0-9-]{0,62})\/?$/;
 const RESERVED_PAGES = new Set(["go", "apply", "api", "assets", "index", "admin", "rpc"]);
 
 async function serveHtml(url: URL, config: BrandWorkerConfig, assetPath: string,
-  extra: { cfg?: RuntimeConfig; cta?: ClickParams; site?: { text: EffectiveSiteText; page: "index" | "other"; label?: string | null }; theme?: string } = {}): Promise<Response> {
+  extra: { cfg?: RuntimeConfig; cta?: ClickParams; site?: { text: EffectiveSiteText; page: "index" | "other"; label?: string | null }; theme?: string; seo?: { hostname: string } } = {}): Promise<Response> {
   // Do not forward visitor headers or query strings to static assets (UA/IP/referrer parity).
   const asset = await config.assets.fetch(new Request(new URL(assetPath, url.origin)));
   if (!asset.ok) { await asset.body?.cancel(); return notFound(); }
+  const source = await asset.text();
   let rewriter = new HTMLRewriter();
   // The H1 slot holds the brand name on every request. The ad keyword is never displayed.
   if (extra.site?.page === "index") {
@@ -130,10 +132,11 @@ async function serveHtml(url: URL, config: BrandWorkerConfig, assetPath: string,
       .map(([key, value]) => `<input type="hidden" name="${key}" value="${escapeAttribute(value)}">`).join("");
     rewriter = rewriter.on("form[data-cta]", { element(element) { element.append(hidden, { html: true }); } });
   }
+  if (extra.seo && extra.site) rewriter = applySeo(rewriter, seoFields(source, extra.site.text, extra.site.page, extra.seo.hostname, url.pathname));
   // Last child of <head>, so the brand colors win over the template's own :root rules. A page without <head> gets none.
   const theme = extra.theme;
   if (theme) rewriter = rewriter.on("head", { element(element) { element.append(theme, { html: true }); } });
-  const transformed = rewriter.transform(asset);
+  const transformed = rewriter.transform(new Response(source, { headers: asset.headers }));
   const headers = new Headers(transformed.headers);
   for (const header of ["content-length", "etag", "last-modified", "set-cookie", "vary"]) headers.delete(header);
   headers.set("content-type", "text/html; charset=utf-8");
@@ -207,7 +210,8 @@ async function handle(request: Request, config: BrandWorkerConfig, settings: Bra
   const staticAsset = assetKind !== null || STATIC_FILES.some((file) => path === file) || STATIC_PREFIXES.some((prefix) => path.startsWith(prefix) && path.length > prefix.length);
   const proxy = proxyRoute(path, settings);
   const page = templatePage && !form && !apply && !RESERVED_PAGES.has(templatePage) ? templatePage : undefined;
-  const allowed = (read && (path === "/" || path === "/go" || legal || page || form || provider || complete || apply || staticAsset || path === "/api/zip" || path === "/api/health")) ||
+  const sitemap = path === SITEMAP_PATH;
+  const allowed = (read && (path === "/" || path === "/go" || legal || page || form || provider || complete || apply || staticAsset || sitemap || path === "/api/zip" || path === "/api/health")) ||
     (request.method === "POST" && (path === "/api/leads" || proxy));
   if (!allowed) return notFound();
   if (page && settings.paused) {
@@ -241,8 +245,21 @@ async function handle(request: Request, config: BrandWorkerConfig, settings: Bra
   // Depends only on settings: every visitor gets the same block (AGENTS.md hard rule 3). Undefined = no block.
   const css = themeCss(settings.theme, settings.theme_vars);
   const theme = css === null ? undefined : themeStyleTag(css);
-  if (legal) return serveHtml(url, config, `${legal}/index.html`, { site: { text: site, page: "other" }, theme });
-  if (page) return serveHtml(url, config, `/${page}/index.html`, { site: { text: site, page: "other" }, theme });
+  if (legal) return serveHtml(url, config, `${legal}/index.html`, { site: { text: site, page: "other" }, theme, seo: { hostname: settings.hostname } });
+  if (page) return serveHtml(url, config, `/${page}/index.html`, { site: { text: site, page: "other" }, theme, seo: { hostname: settings.hostname } });
+  if (sitemap) {
+    const paths: string[] = [];
+    for (const candidate of SITEMAP_PATHS) {
+      if (candidate !== "/" && (candidate === settings.formRoute || candidate === `${settings.formRoute}/`)) continue;
+      const exists = await config.assets.fetch(new Request(new URL(sitemapAssetPath(candidate), url.origin), { method: "HEAD" }));
+      await exists.body?.cancel();
+      if (exists.ok) paths.push(candidate);
+    }
+    return new Response(sitemapXml(settings.hostname, paths), {
+      status: 200,
+      headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "private, no-store" },
+    });
+  }
   if (path === "/api/health") return json({ ok: true });
   if (proxy) {
     try {
@@ -298,7 +315,7 @@ async function handle(request: Request, config: BrandWorkerConfig, settings: Bra
   };
   if (path === "/") {
     const [response, clickCookie] = await Promise.all([
-      serveHtml(url, config, "/index.html", { cta: adParams(url), site: { text: site, page: "index", label: labelFor(url, settings) }, theme }),
+      serveHtml(url, config, "/index.html", { cta: adParams(url), site: { text: site, page: "index", label: labelFor(url, settings) }, theme, seo: { hostname: settings.hostname } }),
       captureClick(request, url, config, settings, assignment),
     ]);
     if (clickCookie) response.headers.append("set-cookie", clickCookie);
