@@ -77,7 +77,7 @@ export const CONTRACT_RULES: readonly ContractRule[] = [
   {
     id: "cta-form",
     level: "must",
-    rule: "Exactly one CTA form on the landing page: <form method=\"get\" action=\"/go\" data-cta> with exactly two named fields, select requested_amount and 5-digit zip. It must work without JavaScript. No hidden inputs, no other forms.",
+    rule: "Exactly one CTA form on the landing page: <form method=\"get\" action=\"/go\" data-cta>. Reviewed imports require the requested_amount select and 5-digit zip field. Fast Mode also accepts a form with just the submit button. The form must work without JavaScript. No hidden inputs or other forms.",
     how: `requested_amount option values are bare numbers from: ${AMOUNT_BUCKETS.join(", ")} (labels may be formatted like $1,000). zip: <input name="zip" inputmode="numeric" pattern="[0-9]{5}" minlength="5" maxlength="5" required>. Add a submit button.`,
   },
   {
@@ -159,7 +159,7 @@ export function contractForBuilders() {
   return {
     title: "Anjuna landing template contract",
     intro:
-      "You are building a landing template for one Anjuna brand. Every brand must have its OWN unique design: never reuse a layout, copy or images from another brand's template (identical sites risk ad-account bans). Your output is the static dist/ of a site. Before you finish, call check_template (zip or URL) and similarity_check. Fix blocking issues; advisories, including similarity, go to the owner for review and do not prevent awaiting_approval.",
+      "You are building a landing template for one Anjuna brand. Every brand must have its OWN unique design: never reuse a layout, copy or images from another brand's template (identical sites risk ad-account bans). Your output is the static dist/ of a site. For reviewed submissions, call check_template (zip or URL) and similarity_check. Fix blocking issues; advisories, including similarity, go to the owner for review and do not prevent awaiting_approval. For Fast Mode, follow fast_mode below.",
     deliverable: "Static output only: the built dist/ folder (max 30 MB, 2000 files, 10 MB per file). Every page must be real HTML, not an empty <div id=\"root\"> filled by JavaScript.",
     how_to_submit: [
       "1. Build static HTML: run npm run build. Every page in dist/ must contain its real text; a dist/index.html that is only <div id=\"root\"></div> plus a script is rejected.",
@@ -178,6 +178,20 @@ export function contractForBuilders() {
       "4. Read the JSON result. It has the same statuses as submit_template_url: awaiting_approval (done; the owner approves it in the dashboard), rejected (fix every item in issues, zip again and submit again) or duplicate (this exact build was already submitted).",
       "5. Read the key from the ANJUNA_BUILDER_KEY environment variable. Never print the key, write it into a file or commit it.",
     ],
+    fast_mode: {
+      cta_form_example: '<form method="get" action="/go" data-cta><button type="submit">Continue</button></form>',
+      rules: [
+        "The button-only CTA is valid in Fast Mode. The lead form asks for amount and ZIP. Keep the keyword slot and all required legal pages.",
+        "The landing page must declare the exact brand name in data-brand. Match the same name in every data-brand and og:site_name across the build.",
+        "Fix broken internal links, fragments, and missing assets. Use local paths for pages and assets in the build. External navigation links must be reachable public HTTPS URLs, except for tel:, mailto:, and sms: links.",
+      ],
+      workflow: [
+        "1. In Anjuna, an owner creates a Builder key with permission to install Fast Mode. Configure that key in the bolt.new MCP connector.",
+        "2. Publish static HTML in bolt.new and call probe_url. For a preflight call check_template with mode=fast, url and brand_name. Then call submit_template_url with mode=fast, url, domain (the target apex domain), and brand_name (the exact name shown in the template).",
+        "3. If rejected, fix the issues and publish again. If ready_to_install, keep the import_id of the checked build.",
+        "4. When the user asks to install, call install_fast_template with import_id and keyword_default. If it asks to confirm warnings, show them to the user before confirming. The result contains the install ID and a link to Anjuna.",
+      ],
+    },
     required_pages: REQUIRED_PAGES,
     reserved_paths: RESERVED_PATHS.map((p) => `/${p}`),
     amount_buckets: AMOUNT_BUCKETS,

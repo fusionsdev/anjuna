@@ -18,6 +18,8 @@ declare global {
       OWNER_SECRET?: string;
       /** Control panel origin for links in submit results, e.g. https://app.aduplift.ai. */
       DASHBOARD_URL?: string;
+      /** Private Fast Mode authorization and installation entrypoint in the panel Worker. */
+      PANEL_INSTALL?: Fetcher;
     }
   }
 }

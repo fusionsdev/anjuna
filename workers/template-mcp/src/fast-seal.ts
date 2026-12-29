@@ -12,6 +12,7 @@ import { InputError, readZip } from "./archive";
 import { sha256Hex } from "./auth";
 import { checkTemplate, normalizeRoot } from "./checker";
 import type { Env } from "./env";
+import { fastBrandIssues, fastExternalLinkIssues } from "./fast-template-checks";
 import { assembleZip, detectFramework, limitRejection, toIssue } from "./submit";
 import { extractTextDefaults } from "./text-defaults";
 import { extractThemeVars } from "./theme-vars";
@@ -27,6 +28,9 @@ export interface FastSealInput {
   sealed_by: string;
   /** Owner email, shown as the submitter. */
   label: string;
+  /** Published MCP imports enforce exact brand labels and block unresolved links. */
+  expected_brand_name?: string;
+  published_hosts?: readonly string[];
 }
 
 const answer = (status: FastSealResult["status"], partial: Partial<FastSealResult> = {}): FastSealResult =>
@@ -65,10 +69,15 @@ export async function fastSealZip(env: Pick<Env, "FACTORY" | "ARTIFACTS">, input
     throw error;
   }
 
-  const report = checkTemplate(files, { otherBrands: await denyList(env, input.brand_id), directCta: true });
+  const report = checkTemplate(files, { otherBrands: await denyList(env, input.brand_id), directCta: true, strictLinks: input.expected_brand_name !== undefined });
   const issues = report.issues.filter((issue) => issue.severity === "error").map(toIssue);
+  if (input.expected_brand_name !== undefined) issues.push(...fastBrandIssues(files, input.expected_brand_name));
   const warnings = report.issues.filter((issue) => issue.severity === "warning").map(toIssue);
   if (issues.length > 0) return answer("rejected", { issues, warnings });
+  if (input.published_hosts) {
+    const unreachable = await fastExternalLinkIssues(files, input.published_hosts);
+    if (unreachable.length > 0) return answer("rejected", { issues: unreachable, warnings });
+  }
 
   const sha256 = await sha256Hex(zip);
   const existing = await storedBySha(env, sha256);

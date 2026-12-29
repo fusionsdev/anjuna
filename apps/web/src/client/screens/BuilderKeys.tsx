@@ -8,6 +8,9 @@ const REVEAL_MS = 30_000;
 export function BuilderKeysScreen({ me }: { me: Me }) {
   const [keys, setKeys] = useState<BuilderKeySummary[] | null>(null);
   const [label, setLabel] = useState("");
+  const [fastInstall, setFastInstall] = useState(false);
+  const [newFastKey, setNewFastKey] = useState<BuilderKeySummary | null>(null);
+  const [creating, setCreating] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revealedId, setRevealedId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -77,7 +80,7 @@ export function BuilderKeysScreen({ me }: { me: Me }) {
         <tbody>
           {(keys ?? []).map((k) => (
             <tr key={k.key_id}>
-              <td>{k.label}</td>
+              <td>{k.label}{k.fast_install && <span className="pill p-mute">Fast Mode</span>}</td>
               <td>
                 {k.secret ? (
                   <>
@@ -95,7 +98,7 @@ export function BuilderKeysScreen({ me }: { me: Me }) {
                     </button>
                   </>
                 ) : (
-                  <span className="hint">ไม่ได้เก็บไว้ สร้างคีย์ใหม่ (Not stored, create a new key)</span>
+                  <span className="hint">{k.fast_install ? "แสดงตอนสร้างครั้งเดียว" : "ไม่ได้เก็บไว้ สร้างคีย์ใหม่ (Not stored, create a new key)"}</span>
                 )}
               </td>
               <td className="hint">{k.created_at}</td>
@@ -119,17 +122,29 @@ export function BuilderKeysScreen({ me }: { me: Me }) {
       <div className="panel" style={{ display: "flex", flexWrap: "wrap", alignItems: "end", gap: 12, marginTop: 16 }}>
         <h2 style={{ flexBasis: "100%" }}>สร้างคีย์ใหม่</h2>
         <label style={{ flex: "1 1 220px" }}>ชื่อคีย์<input aria-label="ชื่อคีย์ (Key label)" placeholder="เช่น Somchai (bolt.new)" maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} /></label>
+        {me.role === "owner" && <label><input type="checkbox" checked={fastInstall} onChange={(e) => setFastInstall(e.target.checked)} /> อนุญาตให้ bolt.new ติดตั้ง Fast Mode</label>}
         <button
           className="btn pri"
-          disabled={!label.trim()}
-          onClick={() => void run(async () => {
-            await api.createBuilderKey(label.trim());
-            setLabel("");
-          })}
+          disabled={!label.trim() || creating}
+          onClick={() => {
+            setCreating(true);
+            void run(async () => {
+              const key = await api.createBuilderKey(label.trim(), fastInstall);
+              if (key.fast_install) setNewFastKey(key);
+              setLabel("");
+              setFastInstall(false);
+            }).finally(() => setCreating(false));
+          }}
         >
           สร้างคีย์ (Create key)
         </button>
       </div>
+      {newFastKey && <div className="note" role="status">
+        <p>คัดลอกคีย์ Fast Mode ไปใส่ในการตั้งค่า MCP ของ bolt.new คีย์นี้แสดงตอนสร้างครั้งเดียว</p>
+        <code style={{ overflowWrap: "anywhere" }}>{newFastKey.secret}</code>{" "}
+        <button type="button" className="btn" onClick={() => void copy(newFastKey)}>{copiedId === newFastKey.key_id ? "คัดลอกแล้ว" : "คัดลอกคีย์ Fast Mode"}</button>{" "}
+        <button type="button" className="btn" onClick={() => setNewFastKey(null)}>ปิด</button>
+      </div>}
       {confirmDialog}
     </>
   );

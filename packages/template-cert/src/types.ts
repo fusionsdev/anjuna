@@ -63,6 +63,7 @@ export interface CheckerOptions {
   denyDomains?: readonly string[];
   /** Fast Mode: accept a CTA form with submit buttons and no fields. */
   directCta?: boolean;
+  checkFragments?: boolean;
   /** Other brands' names and identifiers. */
   denyIdentifiers?: readonly string[];
   /** Human label for the report header (defaults to the input path). */

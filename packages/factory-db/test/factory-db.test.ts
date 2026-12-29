@@ -71,6 +71,7 @@ describe("factory-db migrations", () => {
         "builder_key_usage",
         "builder_keys",
         "certifications",
+        "fast_template_imports",
         "form_artifacts",
         "install_receipts",
         "installs",

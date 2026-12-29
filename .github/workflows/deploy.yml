@@ -132,6 +132,9 @@ jobs:
         run: |
           echo "${{ secrets.BETTER_AUTH_SECRET }}" | bun x wrangler secret put BETTER_AUTH_SECRET --config apps/web/wrangler.deploy.aduplift.jsonc
 
+      - name: Connect template MCP Fast Mode to web (aduplift)
+        run: bun scripts/src/deploy-template-mcp-fast.mjs workers/template-mcp/wrangler.jsonc
+
       - name: Smoke test web (aduplift)
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -245,6 +248,9 @@ jobs:
       - name: Set web secrets (maimax)
         run: |
           echo "${{ secrets.MAIMAX_BETTER_AUTH_SECRET }}" | bun x wrangler secret put BETTER_AUTH_SECRET --config apps/web/wrangler.deploy.maimax.jsonc
+
+      - name: Connect template MCP Fast Mode to web (maimax)
+        run: bun scripts/src/deploy-template-mcp-fast.mjs workers/template-mcp/wrangler.maimax.jsonc
 
       - name: Smoke test web (maimax)
         env:

@@ -1,6 +1,9 @@
 import { env } from "cloudflare:workers";
+import { createHash } from "node:crypto";
+import { VERIFIED_MCP_BUILDER_HEADER } from "@anjuna/contracts";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { WizardDraft } from "../src/shared/wizard";
+import { handleMcpFastInstallRequest } from "../src/server/mcp-fast-install";
 import { call, makeEnv, ORIGIN, resetState, sessions, setupDatabases } from "./helpers";
 
 const NOW = "2026-12-03T00:00:00.000Z";
@@ -173,6 +176,57 @@ describe("POST /api/brands/fast-install", () => {
     await finish(first.brand_id, second.install_id, "failed");
     expect((await call(`/api/installs/${first.install_id}/retry`, { cookie: owner, method: "POST", body: {}, env: testEnv() })).status).toBe(409);
     expect((await call(`/api/installs/${second.install_id}/retry`, { cookie: owner, method: "POST", body: {}, env: testEnv() })).status).toBe(201);
+  });
+});
+
+describe("MCP Fast Mode installation", () => {
+  const post = (keyId: string, body: unknown, path = "/install") => handleMcpFastInstallRequest(new Request(`https://panel-install${path}`, {
+    method: "POST", headers: { [VERIFIED_MCP_BUILDER_HEADER]: keyId, "content-type": "application/json" }, body: JSON.stringify(body),
+  }), testEnv());
+  const recordImport = async () => {
+    const host = domain();
+    const versionId = `tv_imported_${seq}`;
+    const importId = `fi_${seq}`;
+    const keyId = `bk_${seq}`;
+    const creator = (await env.AUTH.prepare(`SELECT "id" FROM "user" WHERE "email" = 'owner@example.test'`).first<{ id: string }>())!.id;
+    const r2Key = `templates/fast/${seq}.zip`;
+    const content = `frozen build version ${seq}`;
+    await env.ARTIFACTS.put(r2Key, content);
+    await env.FACTORY.batch([
+      env.FACTORY.prepare("INSERT INTO builder_keys (key_id,label,key_hash,created_by,created_at,fast_install) VALUES (?1,'Fast Bolt',?2,?3,?4,1)").bind(keyId, createHash("sha256").update(keyId).digest("hex"), creator, NOW),
+      env.FACTORY.prepare("INSERT INTO template_versions (template_version_id,template_id,version,sha256,r2_key,status,sealed_by,sealed_at,seal_mode,created_by,created_at) VALUES (?1,'tpl-f1',?2,?3,?4,'sealed',?5,?6,'fast',?5,?6)")
+        .bind(versionId, seq + 10, createHash("sha256").update(content).digest("hex"), r2Key, keyId, NOW),
+      env.FACTORY.prepare("INSERT INTO fast_template_imports (import_id,builder_key_id,template_version_id,domain,brand_name,created_at) VALUES (?1,?2,?3,?4,'Fast Brand',?5)").bind(importId, keyId, versionId, host, NOW),
+    ]);
+    sealAnswer = sealed("reused", { template_version_id: versionId });
+    return { host, versionId, keyId, r2Key, content, input: { import_id: importId, keyword_default: "Funding Options" } };
+  };
+
+  it("installs only the pinned bytes and checks them again with the imported brand name", async () => {
+    const data = await recordImport();
+    const response = await post(data.keyId, data.input);
+    expect(response.status).toBe(201);
+    const result = await response.json();
+    expect(dispatched).toEqual([expect.objectContaining(result)]);
+    expect(sealCalls.map((form) => form.get("expected_brand_name"))).toEqual(["Fast Brand", "Fast Brand"]);
+    expect(sealCalls[0]!.get("check_external_links")).toBe("1");
+    expect(await (sealCalls[0]!.get("file") as Blob).text()).toBe(data.content);
+    expect(await brandOf(data.host)).toMatchObject({ name: "Fast Brand" });
+    expect((await post(data.keyId, data.input)).status).toBe(409);
+    expect(dispatched).toHaveLength(1);
+  });
+
+  it("refuses a different key's receipt, changed bytes and a revoked key before dispatching", async () => {
+    const receipt = await recordImport();
+    const other = await recordImport();
+    expect((await post(other.keyId, receipt.input)).status).toBe(404);
+    await env.ARTIFACTS.put(receipt.r2Key, "mutated build");
+    const changed = await post(receipt.keyId, receipt.input);
+    expect([changed.status, await changed.json()]).toEqual([409, { error: "fast_import_artifact_changed" }]);
+    await env.FACTORY.prepare("UPDATE builder_keys SET revoked_at = ?1 WHERE key_id = ?2").bind(NOW, receipt.keyId).run();
+    expect((await post(receipt.keyId, receipt.input)).status).toBe(403);
+    expect((await call("/api/brands/fast-install", { method: "POST", body: other.input, headers: { [VERIFIED_MCP_BUILDER_HEADER]: other.keyId }, env: testEnv() })).status).toBe(401);
+    expect([sealCalls.length, dispatched.length, await brandOf(receipt.host)]).toEqual([0, 0, null]);
   });
 });
 

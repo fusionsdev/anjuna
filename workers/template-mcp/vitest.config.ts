@@ -18,6 +18,17 @@ export default defineConfig(async () => {
                 r2Buckets: ["ARTIFACTS"],
                 durableObjects: { MCP_OBJECT: { className: "TemplateMcp", useSQLite: true } },
                 bindings: { MIGRATIONS: migrations, RATE_LIMIT_PER_MINUTE: "1000", SIMILARITY_THRESHOLD: "0.5", OWNER_SECRET: "test-owner-secret", DASHBOARD_URL: "https://app.test" },
+                serviceBindings: {
+                  PANEL_INSTALL: async (request) => {
+                    if (request.headers.get("x-anjuna-verified-builder") !== "bk_test") return Response.json({ error: "fast_install_forbidden" }, { status: 403 });
+                    if (new URL(request.url).pathname === "/authorize") return new Response(null, { status: 204 });
+                    const body = await request.json() as Record<string, unknown>;
+                    if (typeof body.import_id !== "string" || body.keyword_default !== "Funding Options" || "file" in body) {
+                      return Response.json({ error: "invalid" }, { status: 422 });
+                    }
+                    return Response.json({ brand_id: "brand_test", install_id: "ins_test" }, { status: 201 });
+                  },
+                },
               },
             }),
           ],

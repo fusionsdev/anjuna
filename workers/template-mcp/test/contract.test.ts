@@ -44,6 +44,13 @@ describe("contract constants match docs/template-contract.md", () => {
     expect(doc).toContain("## 9. How to submit (bolt.new)");
   });
 
+  it("tells a bolt.new builder how to import and install a Fast Mode template", () => {
+    const fast = contractForBuilders().fast_mode;
+    expect(fast.cta_form_example).toContain('action="/go"');
+    expect(fast.cta_form_example).not.toContain("requested_amount");
+    expect(fast.workflow.join(" ")).toMatch(/submit_template_url with mode=fast.*install_fast_template with import_id/);
+  });
+
   it("tells local agents to zip the site and submit it with curl", () => {
     const steps = contractForBuilders().local_agent_submit.join(" ");
     expect(steps).toContain("/submit-zip");

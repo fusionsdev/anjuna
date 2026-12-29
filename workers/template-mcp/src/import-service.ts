@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import type { TemplateThemeVarsResponse } from "@anjuna/contracts";
-import { TemplateZipImportRequest } from "@anjuna/contracts";
+import { BrandName, TemplateZipImportRequest } from "@anjuna/contracts";
 import { fastSealZip } from "./fast-seal";
 import { readZipForm } from "./zip-form";
 import { InputError, readZip } from "./archive";
@@ -36,6 +36,8 @@ const FastSealRequest = z.strictObject({
   confirm_warnings: z.boolean(),
   sealed_by: z.string().min(1).max(128),
   label: z.string().min(1).max(254),
+  expected_brand_name: BrandName.optional(),
+  check_external_links: z.boolean(),
 });
 
 /** Fast Mode: the panel Worker has checked the owner session; the answer says whether the ZIP may serve a brand. */
@@ -48,11 +50,14 @@ async function fastSeal(request: Request, env: Env): Promise<Response> {
   }
   const parsed = FastSealRequest.safeParse({
     domain: form.get("domain"), brand_id: form.get("brand_id") || null, confirm_warnings: form.get("confirm_warnings") === "1",
-    sealed_by: form.get("sealed_by"), label: form.get("label"),
+    sealed_by: form.get("sealed_by"), label: form.get("label"), expected_brand_name: form.get("expected_brand_name") ?? undefined,
+    check_external_links: form.get("check_external_links") === "1",
   });
   if (!parsed.success) return json({ error: "invalid", issues: issueList(parsed.error) }, 422);
   try {
-    return json(await fastSealZip(env, { ...parsed.data, zip: new Uint8Array(await (form.get("file") as File).arrayBuffer()) }));
+    return json(await fastSealZip(env, { ...parsed.data, zip: new Uint8Array(await (form.get("file") as File).arrayBuffer()),
+      ...(parsed.data.check_external_links ? { published_hosts: [] } : {}),
+    }));
   } catch (error) {
     if (error instanceof InputError) return json({ error: error.code, message: error.message }, 422);
     console.error("fast seal failed", error instanceof Error ? error.message : String(error));

@@ -88,10 +88,10 @@ async function readCapped(response: Response, max: number): Promise<Uint8Array> 
   return out;
 }
 
-async function safeFetch(raw: string, init: RequestInit = {}): Promise<{ response: Response; url: URL }> {
+export async function safeFetch(raw: string, init: RequestInit = {}): Promise<{ response: Response; url: URL }> {
   let url = assertPublicHttpsUrl(raw);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const response = await fetch(url.toString(), { ...init, redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const response = await fetch(url.toString(), { ...init, redirect: "manual", signal: init.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
       await response.body?.cancel();
       url = assertPublicHttpsUrl(new URL(response.headers.get("location")!, url).toString());

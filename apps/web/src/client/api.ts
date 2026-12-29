@@ -218,7 +218,7 @@ export const api = {
   trafficBreakdown: (period: TrafficPeriod, by: TrafficDimension) =>
     request<unknown>("GET", `/api/traffic/breakdown?${new URLSearchParams({ period, by })}`).then((body) => TrafficBreakdownResponse.parse(body)),
   builderKeys: () => request<unknown>("GET", "/api/builder-keys").then((body) => BuilderKeyListResponse.parse(body)),
-  createBuilderKey: (label: string) => request<unknown>("POST", "/api/builder-keys", { label }).then((body) => BuilderKeyCreateResponse.parse(body).key),
+  createBuilderKey: (label: string, fastInstall = false) => request<unknown>("POST", "/api/builder-keys", { label, ...(fastInstall ? { fast_install: true } : {}) }).then((body) => BuilderKeyCreateResponse.parse(body).key),
   revokeBuilderKey: (id: string) => request<{ key: unknown }>("POST", `/api/builder-keys/${encodeURIComponent(id)}/revoke`, {}).then((body) => BuilderKeySummary.parse(body.key)),
   /** Archived templates are left out unless the Templates screen asks for them; pickers and counts never do. */
   templates: (options?: { includeArchived?: boolean }) =>

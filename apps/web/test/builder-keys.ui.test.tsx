@@ -25,8 +25,9 @@ beforeEach(() => {
     requests.push({ method, path: input });
     if (method === "GET" && input === "/api/builder-keys") return json({ keys });
     if (method === "POST" && input === "/api/builder-keys") {
-      const key = { ...active, key_id: "bk_2", label: JSON.parse(String(init!.body)).label, secret: NEW_SECRET };
-      keys = [key, ...keys];
+      const { label, fast_install = false } = JSON.parse(String(init!.body));
+      const key = { ...active, key_id: "bk_2", label, fast_install, secret: NEW_SECRET };
+      keys = [fast_install ? { ...key, secret: null } : key, ...keys];
       return json({ key }, 201);
     }
     if (method === "POST" && input === "/api/builder-keys/bk_1/revoke") {
@@ -71,6 +72,21 @@ describe("Builder keys screen", () => {
     expect(screen.queryByText(SECRET)).toBeNull();
     expect(view.container.textContent).not.toContain(SECRET);
     expect(view.container.textContent).toContain("คีย์โชว์แค่ 4 ตัวท้าย กดดูคีย์เพื่อดูเต็ม แล้วจะซ่อนเองใน 30 วินาที");
+  });
+
+  it("lets an owner copy a new Fast Mode key once from the creation response", async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    render(<BuilderKeysScreen me={owner} />);
+    await screen.findByText("Somchai (bolt.new)");
+    fireEvent.change(screen.getByLabelText("ชื่อคีย์ (Key label)"), { target: { value: "Bolt Fast Mode" } });
+    fireEvent.click(screen.getByLabelText("อนุญาตให้ bolt.new ติดตั้ง Fast Mode"));
+    fireEvent.click(screen.getByRole("button", { name: "สร้างคีย์ (Create key)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "คัดลอกคีย์ Fast Mode" }));
+    expect(writeText).toHaveBeenCalledWith(NEW_SECRET);
+    expect(await screen.findByText("แสดงตอนสร้างครั้งเดียว")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "ปิด" }));
+    expect(screen.queryByText(NEW_SECRET)).toBeNull();
   });
 
   it("reveals the full key on ดูคีย์ and hides it on ซ่อน", async () => {
@@ -144,6 +160,7 @@ describe("Builder keys screen", () => {
     render(<BuilderKeysScreen me={employee} />);
     expect(await screen.findByText(masked(SECRET))).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^ยกเลิกคีย์/ })).toBeNull();
+    expect(screen.queryByLabelText("อนุญาตให้ bolt.new ติดตั้ง Fast Mode")).toBeNull();
   });
 
   it("revokes a key after confirmation", async () => {

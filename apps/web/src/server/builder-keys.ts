@@ -11,6 +11,7 @@ import {
   type AdminRequestContext,
 } from "@anjuna/contracts";
 import { writeFactoryAudit } from "./audit.js";
+import { sessionWriteAllowed } from "./api-v1.js";
 import type { Env } from "./env.js";
 import { decodePathSegment } from "./lifecycle.js";
 import { authorizePanel } from "./panel-roles.js";
@@ -18,7 +19,8 @@ import { authorizePanel } from "./panel-roles.js";
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
-const COLUMNS = "key_id, label, secret, created_by, created_at, last_used_at, revoked_at";
+const COLUMNS = "key_id, label, secret, created_by, created_at, last_used_at, revoked_at, fast_install";
+const summary = (row: Record<string, unknown>) => BuilderKeySummary.parse({ ...row, fast_install: row.fast_install === 1 });
 
 /** 32 random bytes, base64url without padding: the same format scripts/mint-key.mjs prints. */
 function newSecret(): string {
@@ -42,8 +44,8 @@ export async function handleBuilderKeyRoute(request: Request, env: Env, path: st
   }
 
   if (path === "/api/builder-keys" && request.method === "GET") {
-    const { results } = await env.FACTORY.prepare(`SELECT ${COLUMNS} FROM builder_keys ORDER BY created_at DESC, key_id`).all();
-    return json(200, BuilderKeyListResponse.parse({ keys: results }));
+    const { results } = await env.FACTORY.prepare(`SELECT ${COLUMNS} FROM builder_keys WHERE fast_install = 0 OR ?1 = 'owner' ORDER BY created_at DESC, key_id`).bind(ctx.actor_role).all();
+    return json(200, BuilderKeyListResponse.parse({ keys: results.map(summary) }));
   }
 
   if (path === "/api/builder-keys" && request.method === "POST") {
@@ -51,17 +53,22 @@ export async function handleBuilderKeyRoute(request: Request, env: Env, path: st
     if (!parsed.success) {
       return json(422, { error: "invalid", issues: parsed.error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message })) });
     }
+    const { fast_install } = parsed.data;
+    if (fast_install && !authorizePanel("manageBuilderKeys", ctx.actor_role).ok) {
+      return json(403, { error: "forbidden_role", required_role: "owner" });
+    }
+    if (fast_install && !sessionWriteAllowed(request, env)) return json(403, { error: "cross_origin" });
     const secret = newSecret();
     const key = {
       key_id: `bk_${crypto.randomUUID()}`, label: parsed.data.label, secret, created_by: ctx.actor_id,
-      created_at: new Date().toISOString(), last_used_at: null, revoked_at: null,
+      created_at: new Date().toISOString(), last_used_at: null, revoked_at: null, fast_install,
     };
-    await env.FACTORY.prepare("INSERT INTO builder_keys (key_id, label, key_hash, secret, created_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-      .bind(key.key_id, key.label, await sha256Hex(secret), secret, key.created_by, key.created_at)
+    await env.FACTORY.prepare("INSERT INTO builder_keys (key_id, label, key_hash, secret, created_by, created_at, fast_install) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+      .bind(key.key_id, key.label, await sha256Hex(secret), fast_install ? null : secret, key.created_by, key.created_at, fast_install ? 1 : 0)
       .run();
     await writeFactoryAudit(env.FACTORY, {
       actor_id: ctx.actor_id, actor_role: ctx.actor_role, action: "builder_key.create",
-      entity_type: "builder_key", entity_id: key.key_id, after: { label: key.label },
+      entity_type: "builder_key", entity_id: key.key_id, after: { label: key.label, ...(fast_install ? { fast_install: true } : {}) },
     });
     return json(201, BuilderKeyCreateResponse.parse({ key }));
   }
@@ -79,7 +86,7 @@ export async function handleBuilderKeyRoute(request: Request, env: Env, path: st
         entity_type: "builder_key", entity_id: keyId, after: { revoked_at: now },
       });
     }
-    return json(200, { key: BuilderKeySummary.parse(row) });
+    return json(200, { key: summary(row) });
   }
 
   return json(405, { error: "method_not_allowed" });

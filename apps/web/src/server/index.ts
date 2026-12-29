@@ -20,6 +20,7 @@ import {
   type AdminRequestContext,
 } from "@anjuna/contracts";
 import { AUTH_ROLES } from "@anjuna/auth-db";
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
 import { writePanelAudit } from "./audit.js";
 import { createAuth, type Auth } from "./auth.js";
@@ -40,6 +41,7 @@ import { handleAdsCapsSettingRoute, handleFxSettingRoute, handleMicrosoftAdsSett
 import { withUsd } from "./money.js";
 import { handleSuppressionsRoute } from "./suppressions.js";
 import { handleFastInstallRoute } from "./fast-install.js";
+import { handleMcpFastInstallRequest } from "./mcp-fast-install.js";
 import { handleTemplateRoute } from "./templates.js";
 import { handleTrafficRiskRoute } from "./traffic-risk.js";
 import { handleTrafficLogRoute } from "./traffic-log.js"; // spec traffic
@@ -400,6 +402,17 @@ async function route(
   }
 
   return notFound("route", rid);
+}
+
+/** Only the template MCP service binding can invoke this entrypoint. */
+export class McpFastInstallService extends WorkerEntrypoint<Env> {
+  async fetch(request: Request): Promise<Response> {
+    try {
+      return await handleMcpFastInstallRequest(request, this.env);
+    } catch {
+      return json(500, { error: "internal" });
+    }
+  }
 }
 
 export default {

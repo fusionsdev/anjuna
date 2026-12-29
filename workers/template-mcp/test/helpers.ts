@@ -15,7 +15,7 @@ export async function setupDb(): Promise<void> {
 
 export async function resetDb(): Promise<void> {
   await env.FACTORY.batch(
-    ["template_upload_chunks", "template_uploads", "builder_key_usage", "builder_keys", "certifications", "template_fingerprints", "brand_revisions", "brands", "form_artifacts", "template_versions", "templates"].map((t) => env.FACTORY.prepare(`DELETE FROM ${t}`)),
+    ["fast_template_imports", "template_upload_chunks", "template_uploads", "builder_key_usage", "builder_keys", "certifications", "template_fingerprints", "brand_revisions", "brands", "form_artifacts", "template_versions", "templates"].map((t) => env.FACTORY.prepare(`DELETE FROM ${t}`)),
   );
 }
 

@@ -13,13 +13,14 @@ export const BuilderKeySummary = z.strictObject({
   created_at: z.string().min(1),
   last_used_at: z.string().nullable(),
   revoked_at: z.string().nullable(),
+  fast_install: z.boolean().default(false),
 });
 export type BuilderKeySummary = z.infer<typeof BuilderKeySummary>;
 
 export const BuilderKeyListResponse = z.strictObject({ keys: z.array(BuilderKeySummary) });
 export type BuilderKeyListResponse = z.infer<typeof BuilderKeyListResponse>;
 
-export const BuilderKeyCreateRequest = z.strictObject({ label: z.string().trim().min(1).max(80) });
+export const BuilderKeyCreateRequest = z.strictObject({ label: z.string().trim().min(1).max(80), fast_install: z.boolean().default(false) });
 export type BuilderKeyCreateRequest = z.infer<typeof BuilderKeyCreateRequest>;
 
 export const BuilderKeyCreateResponse = z.strictObject({ key: BuilderKeySummary });

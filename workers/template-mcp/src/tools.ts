@@ -1,10 +1,13 @@
 import { z } from "zod";
+import { BrandName, FastInstallDomain, McpFastInstallRequest, TemplateId, VERIFIED_MCP_BUILDER_HEADER } from "@anjuna/contracts";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InputError, type FileMap } from "./archive";
-import { checkTemplate, type CheckReport, type Issue, type OtherBrand } from "./checker";
+import { checkTemplate, normalizeRoot, type CheckReport, type Issue, type OtherBrand } from "./checker";
 import { contractForBuilders } from "./contract";
 import { certifyTemplateVersion, importTemplateVersion, sealTemplateVersion } from "./certifier";
 import type { Env } from "./env";
+import { callFastInstallPanel, importPublishedFast, installPublishedFast } from "./fast-publish";
+import { fastBrandIssues } from "./fast-template-checks";
 import { SIGNAL_FIXES, compareFingerprints, computeFingerprint, type Fingerprint, type SignalScores } from "./fingerprint";
 import { measurePayload, probePublishedUrl } from "./probe";
 import type { BuilderIdentity } from "./auth";
@@ -147,8 +150,18 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 const roundSignals = (s: SignalScores): SignalScores => ({ text: round(s.text), dom: round(s.dom), classes: round(s.classes), sections: round(s.sections), images: s.images === null ? null : round(s.images) });
 const label = (m: SimilarityMatch) => (m.brands.length ? m.brands.map((b) => b.name || b.brand_id).join("/") : `template "${m.template}" v${m.version}`);
 
-export async function runCheck(env: Env, loaded: Loaded, brandId?: string): Promise<CheckReport & { source: string; notes?: string[] }> {
-  const report = checkTemplate(loaded.files, { otherBrands: await otherBrands(env, brandId) });
+export async function runCheck(env: Env, loaded: Loaded, brandId?: string, fastBrandName?: string): Promise<CheckReport & { source: string; notes?: string[] }> {
+  const fast = fastBrandName !== undefined;
+  const report = checkTemplate(loaded.files, { otherBrands: await otherBrands(env, brandId), directCta: fast, strictLinks: fast });
+  if (fast) {
+    const findings = fastBrandIssues(normalizeRoot(loaded.files).files, fastBrandName);
+    if (findings.length > 0) {
+      report.issues.push(...findings.map((issue) => ({ ...issue, severity: "error" as const })));
+      report.errors += findings.length;
+      report.pass = false;
+      report.summary = `FAIL: ${report.errors} error(s), ${report.warnings} warning(s). Fix every error and re-run check_template.`;
+    }
+  }
   return { ...report, source: loaded.source, ...(loaded.notes.length ? { notes: loaded.notes } : {}) };
 }
 
@@ -158,6 +171,8 @@ function requireBuilder(builder: BuilderIdentity | null): { ok: true; builder: B
     ? { ok: true, builder }
     : { ok: false, result: text({ error: "unauthorized", message: "This session has no builder key." }, true) };
 }
+
+const fastForbidden = () => text({ error: "fast_install_forbidden", message: "Connect with a builder key that an owner enabled for Fast Mode." }, true);
 
 export function registerTools(server: McpServer, env: Env, builder: BuilderIdentity | null = null): void {
   server.registerTool(
@@ -174,12 +189,13 @@ export function registerTools(server: McpServer, env: Env, builder: BuilderIdent
     "check_template",
     {
       title: "Check a template against the contract",
-      description: "Checks a static build (zip as base64, or a URL) against the Anjuna template contract and returns pass/fail with an actionable fix for every issue. Static analysis only: template JavaScript is never executed. Fix all errors and call again until pass is true.",
-      inputSchema: { ...SOURCE_SHAPE, ...BRAND_SHAPE },
+      description: "Checks a static build (zip as base64, or a URL) against the template contract. For Fast Mode, pass mode=fast and the expected brand_name. This preflight checks static links; the Fast Mode import also checks external destinations. Template JavaScript is never executed.",
+      inputSchema: { ...SOURCE_SHAPE, ...BRAND_SHAPE, mode: z.enum(["reviewed", "fast"]).optional(), brand_name: BrandName.optional() },
     },
     async (args) => {
       try {
-        return text(await runCheck(env, await loadSource(args), args.brand_id));
+        if (args.mode === "fast" && !args.brand_name) throw new InputError("bad_input", "Fast Mode checks require brand_name.");
+        return text(await runCheck(env, await loadSource(args), args.brand_id, args.mode === "fast" ? args.brand_name : undefined));
       } catch (error) {
         return failure(error);
       }
@@ -363,21 +379,31 @@ export function registerTools(server: McpServer, env: Env, builder: BuilderIdent
       title: "Submit a published template by URL",
       description:
         "The way to submit from bolt.new: publish the site, run probe_url on the published URL, then call this with the URL. " +
-        "The server downloads the HTML, CSS and images (JavaScript never runs), zips them, checks them against the contract and " +
-        "against other brands' designs, stores the version and runs certification. Result status: awaiting_approval (done; the " +
-        "owner approves it in the dashboard), rejected (fix every issue, publish again and call again), duplicate (this exact build " +
-        "was already submitted). A page that only renders with JavaScript is rejected. Read get_template_contract first.",
+        "In the default reviewed mode pass template_id and template_name to submit for dashboard approval. " +
+        "For Fast Mode pass mode=fast, domain and brand_name with an owner-enabled Fast Mode key. The result ready_to_install returns " +
+        "an import_id for install_fast_template. Both modes require static HTML. Read get_template_contract first.",
       inputSchema: {
         url: z.string().url().describe("https URL of the published site, exactly as bolt.new shows it after publishing."),
-        template_id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Use 2-63 lowercase letters, digits or dashes, e.g. harbor-funding")
-          .describe("Lowercase slug for this template. Send the same template_id again to add a new version."),
-        template_name: z.string().trim().min(1).max(128).describe("Template name shown in the dashboard."),
+        mode: z.enum(["reviewed", "fast"]).optional().describe("Defaults to reviewed. Use fast for Fast Mode installation."),
+        template_id: TemplateId.optional().describe("Reviewed only. Lowercase template slug, e.g. harbor-funding."),
+        template_name: z.string().trim().min(1).max(128).optional().describe("Reviewed only. Template name shown in the dashboard."),
+        domain: FastInstallDomain.optional().describe("Fast only. The apex brand domain to install on, not the published preview URL."),
+        brand_name: BrandName.optional().describe("Fast only. Exact brand name displayed in the template's data-brand labels."),
       },
     },
-    async (args) => {
+    async (args, extra) => {
       const auth = requireBuilder(builder);
       if (!auth.ok) return auth.result;
       try {
+        if (args.mode === "fast") {
+          if (extra.requestInfo?.headers[VERIFIED_MCP_BUILDER_HEADER] !== auth.builder.keyId) return fastForbidden();
+          if (!args.domain || !args.brand_name) throw new InputError("bad_input", "Fast Mode requires domain and brand_name.");
+          const permission = await callFastInstallPanel(env, "/authorize", auth.builder);
+          if (permission.status === 403) return fastForbidden();
+          if (permission.status !== 204) return text({ error: "fast_install_unavailable" }, true);
+          return text(await importPublishedFast(env, auth.builder, { url: args.url, domain: args.domain, brand_name: args.brand_name }));
+        }
+        if (!args.template_id || !args.template_name) throw new InputError("bad_input", "Reviewed imports require template_id and template_name.");
         return text(await submitTemplateUrl(env, {
           url: args.url,
           template_id: args.template_id,
@@ -390,6 +416,18 @@ export function registerTools(server: McpServer, env: Env, builder: BuilderIdent
       }
     },
   );
+
+  server.registerTool("install_fast_template", {
+    title: "Start an Anjuna Fast Mode install",
+    description: "Installs the exact build previously imported by submit_template_url with mode=fast. Requires an owner-enabled Fast Mode builder key. Call only when the user asks to install. If Anjuna returns confirm_warnings, show the warnings to the user and retry with confirm_warnings=true only after they confirm.",
+    inputSchema: McpFastInstallRequest.shape,
+  }, async (args, extra) => {
+    const auth = requireBuilder(builder);
+    if (!auth.ok) return auth.result;
+    if (extra.requestInfo?.headers[VERIFIED_MCP_BUILDER_HEADER] !== auth.builder.keyId) return fastForbidden();
+    const install = await installPublishedFast(env, auth.builder, args);
+    return text(install.body, !install.ok);
+  });
 
   /** Shared by submit_template and finish_upload: decode, log the size, run the pipeline. */
   const submitFiles = async (who: BuilderIdentity, templateId: string, templateName: string, submitted: SubmittedFile[], via: string) => {
