@@ -246,23 +246,24 @@ export interface SubmitUrlRequest extends Omit<SubmitRequest, "files"> {
  * Crawl the published site (https, public hosts, 3 redirects, 150 requests; JavaScript never runs), then submit it.
  * Badge scripts the host injects at publish time (bolt.host) are removed first and reported as host-badge warnings.
  */
-export async function submitTemplateUrl(env: Env, request: SubmitUrlRequest): Promise<SubmitResult> {
-  const { url, ...rest } = request;
+export async function readPublishedTemplate(url: string): Promise<
+  { ok: true; files: FileMap; source: string; warnings: TemplateSubmitIssue[] } | { ok: false; rejection: SubmitResult }
+> {
   let loaded: Loaded;
   try {
     loaded = await loadFromUrl(url);
   } catch (error) {
     const rejected = limitRejection(error);
-    if (rejected) return rejected;
+    if (rejected) return { ok: false, rejection: rejected };
     // Anything wrong with reaching or reading the published URL is the builder's to fix, never an internal error.
     if (error instanceof InputError || isNetworkFailure(error)) {
       const message = error instanceof Error && error.message ? error.message : "The published URL could not be reached.";
-      return result({ status: "rejected", next_step: PUBLISH_AGAIN, issues: [{ rule: "published-url", message, fix: PUBLISH_AGAIN }] });
+      return { ok: false, rejection: result({ status: "rejected", next_step: PUBLISH_AGAIN, issues: [{ rule: "published-url", message, fix: PUBLISH_AGAIN }] }) };
     }
     throw error;
   }
   if (isClientRenderedShell(loaded.files)) {
-    return result({
+    return { ok: false, rejection: result({
       status: "rejected",
       next_step: SPA_MESSAGE,
       issues: [{
@@ -271,7 +272,7 @@ export async function submitTemplateUrl(env: Env, request: SubmitUrlRequest): Pr
         message: SPA_MESSAGE,
         fix: "In bolt.new, ask: \"Prerender every page to static HTML at build time so dist/index.html contains the full page text.\" Then publish and submit again.",
       }],
-    });
+    }) };
   }
   // A downloaded zip is the builder's own archive, so only a crawled site (source "url:site:<host>") can carry a host-injected badge.
   const { files, stripped } = loaded.source.startsWith("url:site:") ? stripHostBadges(loaded.files) : { files: loaded.files, stripped: [] };
@@ -281,7 +282,14 @@ export async function submitTemplateUrl(env: Env, request: SubmitUrlRequest): Pr
     message: `Removed the ${s.host} badge script that the host injects at publish time. It is not part of the template.`,
     fix: "Nothing to do. The sealed template never contains it.",
   }));
-  return submitTemplate(env, { ...rest, files, warnings: [...(rest.warnings ?? []), ...badgeWarnings] });
+  return { ok: true, files, source: loaded.source, warnings: badgeWarnings };
+}
+
+export async function submitTemplateUrl(env: Env, request: SubmitUrlRequest): Promise<SubmitResult> {
+  const { url, ...rest } = request;
+  const published = await readPublishedTemplate(url);
+  if (!published.ok) return published.rejection;
+  return submitTemplate(env, { ...rest, files: published.files, warnings: [...(rest.warnings ?? []), ...published.warnings] });
 }
 
 // ── File list (submit_template) and chunked upload (fallback path) ─────────────

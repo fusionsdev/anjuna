@@ -96,7 +96,7 @@ async function withdraw(env: Env, ctx: AdminRequestContext, brandId: string, rev
   ]);
 }
 
-async function fastSeal(env: Env, ctx: AdminRequestContext, email: string, input: { file: File; domain: string; brand_id: string | null; confirm: boolean }): Promise<FastSealResult | Response> {
+async function fastSeal(env: Env, ctx: AdminRequestContext, label: string, input: { file: File; domain: string; brand_id: string | null; confirm: boolean; expectedBrandName?: string; checkExternalLinks?: boolean }): Promise<FastSealResult | Response> {
   const unavailable = () => json(502, { error: "fast_seal_unavailable", message: "Template MCP did not answer the Fast Mode request" });
   if (!env.TEMPLATE_MCP) return unavailable();
   // Rebuilt, so identity never comes from the browser.
@@ -106,7 +106,9 @@ async function fastSeal(env: Env, ctx: AdminRequestContext, email: string, input
   payload.set("brand_id", input.brand_id ?? "");
   payload.set("confirm_warnings", input.confirm ? "1" : "");
   payload.set("sealed_by", ctx.actor_id);
-  payload.set("label", email);
+  payload.set("label", label);
+  if (input.expectedBrandName !== undefined) payload.set("expected_brand_name", input.expectedBrandName);
+  if (input.checkExternalLinks) payload.set("check_external_links", "1");
   let response: Response;
   try {
     response = await env.TEMPLATE_MCP.fetch(new Request("https://template-mcp/fast-seal-zip", { method: "POST", body: payload }));
@@ -133,7 +135,18 @@ async function fastInstall(request: Request, env: Env, ctx: AdminRequestContext,
     ...(Object.keys(contact).length > 0 ? { contact } : {}),
   });
   if (!parsed.success) return json(422, { error: "invalid", issues: parsed.error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message })) });
-  const fields = parsed.data;
+
+  return installFastTemplate(request.url, env, ctx, email, parsed.data, {
+    file: form.get("file") as File, confirm: form.get("confirm_warnings") === "1",
+  });
+}
+
+/** Shared installation after the panel session or the private MCP service has authorized the caller. */
+export async function installFastTemplate(requestUrl: string, env: Env, ctx: AdminRequestContext, label: string, fields: FastInstallFields, source: {
+  file: File;
+  confirm: boolean;
+  importedVersionId?: string;
+}): Promise<Response> {
 
   const existing = await existingBrand(env, fields.domain);
   const conflict = (brandId: string) => json(409, { error: "conflict", brand_id: brandId, message: "Domain is already registered" });
@@ -143,14 +156,18 @@ async function fastInstall(request: Request, env: Env, ctx: AdminRequestContext,
   if (!read.ok) return read.response;
   if (!read.zone.zone_active || read.zone.conflicting_records.length > 0) return json(422, { error: "zone_not_ready", zone: read.zone });
 
-  const file = form.get("file") as File;
-  const sealed = await fastSeal(env, ctx, email, { file, domain: fields.domain, brand_id: existing?.brand_id ?? null, confirm: form.get("confirm_warnings") === "1" });
+  const input = {
+    file: source.file, domain: fields.domain, confirm: source.confirm,
+    ...(source.importedVersionId ? { expectedBrandName: fields.name } : {}),
+  };
+  const sealed = await fastSeal(env, ctx, label, { ...input, brand_id: existing?.brand_id ?? null, checkExternalLinks: source.importedVersionId !== undefined });
   if (sealed instanceof Response) return sealed;
   if (sealed.status === "rejected") return json(422, { error: "template_rejected", issues: sealed.issues, warnings: sealed.warnings });
   if (sealed.status === "needs_confirmation") return json(409, { error: "confirm_warnings", warnings: sealed.warnings });
   if (sealed.status === "already_reviewed" || sealed.status === "awaiting_approval") return json(409, { error: `template_${sealed.status}` });
   const versionId = sealed.template_version_id;
   if (!versionId) return json(502, { error: "fast_seal_unavailable", message: "Template MCP sealed no version" });
+  if (source.importedVersionId && source.importedVersionId !== versionId) return json(409, { error: "fast_import_version_changed" });
 
   let brandId: string;
   let revisionId: string;
@@ -160,7 +177,7 @@ async function fastInstall(request: Request, env: Env, ctx: AdminRequestContext,
     brandId = existing.brand_id;
     revisionId = added;
   } else {
-    const created = await createDraft(new Request(request.url, {
+    const created = await createDraft(new Request(requestUrl, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ domain: fields.domain, name: fields.name, keyword_default: fields.keyword_default, template_version_id: versionId, ...(fields.contact ? { profile: { contact: fields.contact } } : {}) }),
     }), env, ctx, { fast: true });
@@ -175,7 +192,7 @@ async function fastInstall(request: Request, env: Env, ctx: AdminRequestContext,
 
   // The seal read the deny list before this brand row existed, so two submits at once could each name the other's domain.
   // Both rows are stored by now: the same lint again sees every brand, and a ZIP that fails it is withdrawn uninstalled.
-  const recheck = await fastSeal(env, ctx, email, { file, domain: fields.domain, brand_id: brandId, confirm: true });
+  const recheck = await fastSeal(env, ctx, label, { ...input, brand_id: brandId, confirm: true });
   if (recheck instanceof Response || recheck.template_version_id !== versionId) {
     await withdraw(env, ctx, brandId, revisionId, fields, existing?.replace ?? null);
     if (recheck instanceof Response) return recheck;
@@ -183,7 +200,7 @@ async function fastInstall(request: Request, env: Env, ctx: AdminRequestContext,
     return json(502, { error: "fast_seal_unavailable", message: "The sealed version changed before the install" });
   }
 
-  const started = await startInstall(new Request(request.url, {
+  const started = await startInstall(new Request(requestUrl, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ revision_id: revisionId }),
   }), env, ctx, brandId);
   const body = await started.json().catch(() => null) as Record<string, unknown> | null;

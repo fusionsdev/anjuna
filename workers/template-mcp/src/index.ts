@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { VERIFIED_MCP_BUILDER_HEADER } from "@anjuna/contracts";
 import { McpAgent } from "agents/mcp";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { authenticate, type BuilderIdentity } from "./auth";
@@ -47,6 +48,9 @@ export default {
     if (!auth.ok) return auth.response;
     // McpAgent stores ctx.props on the session and exposes it as this.props in init().
     (ctx as unknown as { props: McpProps }).props = { builder: auth.builder };
-    return handler.fetch(request, env, ctx);
+    // Privileged tools also check the identity of the current request, since props come from the session.
+    const headers = new Headers(request.headers);
+    headers.set(VERIFIED_MCP_BUILDER_HEADER, auth.builder.keyId);
+    return handler.fetch(new Request(request, { headers }), env, ctx);
   },
 } satisfies ExportedHandler<Env>;

@@ -36,3 +36,18 @@ export function withoutDirectForm(configJson: string): string {
 
 export const FastInstallResponse = z.strictObject({ brand_id: z.string().min(1), install_id: z.string().min(1) });
 export type FastInstallResponse = z.infer<typeof FastInstallResponse>;
+
+/** Brand hostname accepted by both the panel and the published Fast Mode import. */
+export const FastInstallDomain = z.string().min(1).max(253)
+  .transform((value) => value.toLowerCase().replace(/\.$/, ""))
+  .refine((value) => !value.startsWith("www."), "Use the apex domain, not a www hostname")
+  .refine((value) => /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*\.)+[a-z]{2,}$/.test(value), "Must be a valid apex domain");
+
+export const McpFastInstallRequest = FastInstallFields.pick({ keyword_default: true, contact: true }).extend({
+  import_id: z.string().min(1).max(128),
+  confirm_warnings: z.boolean().optional(),
+});
+export type McpFastInstallRequest = z.infer<typeof McpFastInstallRequest>;
+
+/** Written by the authenticated MCP gateway and forwarded only on the private panel binding. */
+export const VERIFIED_MCP_BUILDER_HEADER = "x-anjuna-verified-builder";

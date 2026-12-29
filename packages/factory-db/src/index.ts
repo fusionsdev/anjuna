@@ -21,6 +21,7 @@ export const FACTORY_DB_MIGRATIONS = [
   "0014_api_keys.sql",
   "0015_notify_settings_keys.sql",
   "0016_fast_seal.sql",
+  "0017_mcp_fast_install.sql",
 ] as const;
 
 export const TEMPLATE_FRAMEWORKS = ["astro", "next_export", "react_spa"] as const;

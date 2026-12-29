@@ -6,7 +6,7 @@ import { computeFingerprint } from "../src/fingerprint";
 import { LIMITS } from "../src/archive";
 import { UPLOAD_BATCH_CHARS } from "../src/submit";
 import { BASE, KEY, addBrand, addKey, addSealedTemplate, callTool, connect, resetDb, setupDb } from "./helpers";
-import { ctaForm, goodSite, otherSite, serve, tarGz, toZip, withIndex, zipBase64 } from "./fixtures";
+import { ctaForm, goodSite, otherSite, serve, tarGz, toZip, withFile, withIndex, zipBase64 } from "./fixtures";
 
 beforeAll(setupDb);
 beforeEach(async () => {
@@ -172,6 +172,73 @@ describe("tools over streamable HTTP", () => {
     const row = await env.FACTORY.prepare("SELECT submitted_by_key_id, submitted_by_label FROM template_versions WHERE template_version_id = 'tv_harbor_v1'").first();
     expect(row).toEqual({ submitted_by_key_id: "bk_test", submitted_by_label: "test builder" });
     await client.close();
+  });
+
+  describe("Fast Mode from a published site", () => {
+    const args = { mode: "fast", url: "https://harbor.bolt.host/", domain: "harbor.example", brand_name: "Harbor" };
+    const directSite = () => {
+      const files = goodSite({
+        ctaForm: '<form method="get" action="/go" data-cta><button>Continue</button></form>',
+        extraBody: '<a href="/privacy/#notice">Notice</a>',
+      });
+      const privacy = new TextDecoder().decode(files.get("privacy/index.html"));
+      return withFile(files, "privacy/index.html", privacy.replace("<h1>", '<h1 id="notice">'));
+    };
+
+    it("stores the published build and sends its import ID to install without a ZIP argument", async () => {
+      serve(directSite());
+      const client = await connect();
+      try {
+        const imported = await callTool(client, "submit_template_url", args);
+        expect(imported.data).toMatchObject({ status: "ready_to_install", import_id: expect.any(String), template_version_id: expect.any(String) });
+        const again = await callTool(client, "submit_template_url", args);
+        expect(again.data.import_id).toBe(imported.data.import_id);
+        const row = await env.FACTORY.prepare("SELECT status, seal_mode, r2_key FROM template_versions WHERE template_version_id = ?1")
+          .bind(imported.data.template_version_id).first<{ status: string; seal_mode: string; r2_key: string }>();
+        expect(row).toMatchObject({ status: "sealed", seal_mode: "fast" });
+        expect(await env.ARTIFACTS.head(row!.r2_key)).not.toBeNull();
+        expect((await callTool(client, "install_fast_template", { import_id: imported.data.import_id, keyword_default: "Funding Options" })).data)
+          .toMatchObject({ status: "install_started", brand_id: "brand_test", install_id: "ins_test" });
+      } finally { await client.close(); }
+    });
+
+    it.each([
+      ['<a href="/gone/">Missing page</a>', "links"],
+      ['<a href="#missing">Missing section</a>', "links"],
+      ['<a href="https://example.test/gone">Missing external page</a>', "links"],
+      ['<span data-brand>Other Name</span>', "brand-name"],
+      ['<script src="/assets/missing.js"></script>', "links"],
+    ])("blocks a Fast Mode import containing %s", async (markup, rule) => {
+      serve(withIndex(directSite(), (html) => html.replace("</main>", `${markup}</main>`)));
+      const client = await connect();
+      try {
+        const imported = await callTool(client, "submit_template_url", args);
+        const reference = /(?:href|src)="([^"]+)"/.exec(markup)?.[1];
+        expect(imported.data).toMatchObject({ status: "rejected", issues: expect.arrayContaining([expect.objectContaining({ rule, file: "index.html", ...(reference ? { message: expect.stringContaining(reference) } : {}) })]) });
+        expect(await env.FACTORY.prepare("SELECT template_version_id FROM template_versions").first()).toBeNull();
+      } finally { await client.close(); }
+    });
+
+    it("does not import or install through an ordinary builder credential", async () => {
+      const key = "anj_mcp_ordinary-0123456789abcdef";
+      await addKey(key, "ordinary", "bk_ordinary");
+      const client = await connect(key);
+      try {
+        const imported = await callTool(client, "submit_template_url", args);
+        expect(imported).toMatchObject({ isError: true, data: { error: "fast_install_forbidden" } });
+        const install = await callTool(client, "install_fast_template", { import_id: "fi_example", keyword_default: "Funding Options" });
+        expect(install).toMatchObject({ isError: true, data: { error: "fast_install_forbidden" } });
+      } finally { await client.close(); }
+    });
+
+    it("preflights the same button-only CTA under Fast Mode rules", async () => {
+      const client = await connect();
+      try {
+        const build = { zip_base64: zipBase64(directSite()) };
+        expect((await callTool(client, "check_template", build)).data).toMatchObject({ pass: false });
+        expect((await callTool(client, "check_template", { ...build, mode: "fast", brand_name: "Harbor" })).data).toMatchObject({ pass: true });
+      } finally { await client.close(); }
+    });
   });
 
   const distFiles = () => [...goodSite()].map(([path, bytes]) => ({ path, content: new TextDecoder().decode(bytes), encoding: "utf8" }));

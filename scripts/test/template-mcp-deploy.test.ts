@@ -37,6 +37,9 @@ describe("template MCP per tenant (no deployment)", () => {
       expect(deploy, tenant).toBeGreaterThan(names.indexOf(`Apply D1 migrations (${tenant})`));
       expect(deploy, tenant).toBeLessThan(names.indexOf(`Deploy web (${tenant})`));
       expect(steps[deploy]!.run?.trim()).toBe(`bun x wrangler deploy --config workers/template-mcp/${file}`);
+      const connect = names.indexOf(`Connect template MCP Fast Mode to web (${tenant})`);
+      expect(connect, tenant).toBeGreaterThan(names.indexOf(`Set web secrets (${tenant})`));
+      expect(steps[connect]!.run?.trim()).toBe(`bun scripts/src/deploy-template-mcp-fast.mjs workers/template-mcp/${file}`);
       const smoke = steps[names.indexOf(`Smoke test template MCP (${tenant})`)]?.run;
       expect(smoke).toContain(`https://${host}/health`);
       expect(smoke).toContain(`-X POST -H "content-type: application/json" -d '{}' https://${host}/mcp)`);

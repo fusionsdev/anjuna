@@ -2,11 +2,11 @@
  * Shapes the brand wizard shares between the panel Worker (src/server/wizard.ts) and the SPA.
  * Panel-only: none of these are core admin API contracts.
  */
-import { BrandName, UpdateBrandDraftRequest, UpdateBrandDraftResponse } from "@anjuna/contracts";
+import { BrandName, FastInstallDomain, UpdateBrandDraftRequest, UpdateBrandDraftResponse } from "@anjuna/contracts";
 import { z } from "zod";
 
 /** A brand domain: lowercase, no trailing dot, apex (no www). Shared by draft creation, duplicate and the zone check. */
-export const DraftDomain = z.string().min(1).max(253).transform((value) => value.toLowerCase().replace(/\.$/, "")).refine((value) => !value.startsWith("www."), "Use the apex domain, not a www hostname").refine((value) => /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*\.)+[a-z]{2,}$/.test(value), "Must be a valid apex domain");
+export const DraftDomain = FastInstallDomain;
 
 /** POST /api/wizard/zone-check. brand_id lets the check ignore records that belong to the draft's own Worker. */
 export const ZoneCheckRequest = z.strictObject({ domain: DraftDomain, brand_id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).optional() });

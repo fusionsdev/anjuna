@@ -3,10 +3,8 @@ import { parseHtml } from "../html.js";
 import { err } from "../issue.js";
 import type { Check } from "../checks.js";
 
-const RUNTIME_PREFIXES = ["go", "_f/", "api/", "_f"];
-
 function isRuntimeOwned(p: string): boolean {
-  return RUNTIME_PREFIXES.some((prefix) => p === prefix || p.startsWith(prefix));
+  return p === "go" || p === "api" || p.startsWith("api/") || p === "_f" || p.startsWith("_f/");
 }
 
 /** Strip query/hash and return a clean internal path reference, or null to skip. */
@@ -37,7 +35,6 @@ function joinPosix(baseDir: string, rel: string): string | null {
 /** Resolve an internal ref against a referencing file's directory to a root-relative path. */
 function resolveRef(currentPath: string, url: string): string | null {
   const baseDir = currentPath.includes("/") ? currentPath.slice(0, currentPath.lastIndexOf("/")) : "";
-  if (url.startsWith("/")) return joinPosix("", url.slice(1));
   let rel = url;
   try {
     const decoded = decodeURIComponent(url);
@@ -45,7 +42,7 @@ function resolveRef(currentPath: string, url: string): string | null {
   } catch {
     /* keep as-is */
   }
-  return joinPosix(baseDir, rel);
+  return url.startsWith("/") ? joinPosix("", rel.slice(1)) : joinPosix(baseDir, rel);
 }
 
 function candidates(p: string): string[] {
@@ -97,9 +94,36 @@ function checkSrcset(files: Map<string, Uint8Array>, currentPath: string, srcset
   }
 }
 
-export const links: Check = ({ source }) => {
+export const links: Check = ({ source, checkFragments }) => {
   const issues: ReturnType<typeof err>[] = [];
   const files = source.files;
+  const anchors = new Map<string, Set<string>>();
+
+  function checkNavigation(path: string, url: string, label: string): void {
+    checkUrl(files, path, url, label, issues);
+    if (!checkFragments || !url.includes("#") || isExternalUrl(url) || /^(?:[^/#?]*:)/.test(url)) return;
+    const [before, ...parts] = url.trim().split("#");
+    const fragment = parts.join("#").split(":~:")[0]!;
+    if (!fragment || fragment.toLowerCase() === "top") return;
+    const ref = before!.split("?")[0]!;
+    const resolved = ref ? resolveRef(path, ref) : path;
+    if (resolved === null || isRuntimeOwned(resolved)) return;
+    const target = candidates(resolved).find((candidate) => files.has(candidate));
+    if (!target || !/\.html?$/i.test(target)) return;
+    let targetAnchors = anchors.get(target);
+    if (!targetAnchors) {
+      const doc = parseHtml(new TextDecoder().decode(files.get(target)!));
+      targetAnchors = new Set(doc.querySelectorAll("[id], a[name]").flatMap((element) =>
+        [element.getAttribute("id"), element.tagName.toLowerCase() === "a" ? element.getAttribute("name") : null]
+          .filter((value): value is string => value !== null)));
+      anchors.set(target, targetAnchors);
+    }
+    let id = fragment;
+    try { id = decodeURIComponent(fragment); } catch { /* The literal fragment may still name an anchor. */ }
+    if (!targetAnchors.has(id)) issues.push(err("links", path,
+      `The link "${url}" points to a missing section in "${target}". Fix the fragment or add the matching id.`,
+      `ลิงก์ "${url}" ชี้ไปยังส่วนที่ไม่มีใน "${target}" กรุณาแก้ลิงก์หรือใส่ id ให้ตรงกัน`));
+  }
 
   for (const [path, bytes] of files) {
     if (/\.css$/i.test(path)) {
@@ -107,17 +131,24 @@ export const links: Check = ({ source }) => {
       for (const m of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
         checkUrl(files, path, m[1]!.trim(), "a stylesheet url()", issues);
       }
+      if (checkFragments) for (const m of css.matchAll(/@import\s+(["'])(.*?)\1/gi)) {
+        checkUrl(files, path, m[2]!, "a stylesheet @import", issues);
+      }
       continue;
     }
-    if (!/\.html?$/.test(path)) continue;
+    if (!/\.html?$/i.test(path)) continue;
 
     const root = parseHtml(new TextDecoder("utf-8").decode(bytes));
+    if (checkFragments && root.querySelector("base[href]")) {
+      issues.push(err("links", path, "A <base href> changes where links resolve. Remove it and use paths in the build.",
+        "<base href> เปลี่ยนปลายทางของลิงก์ กรุณาลบออกแล้วใช้พาธภายในเว็บไซต์"));
+    }
 
     for (const a of root.querySelectorAll("a[href]")) {
-      checkUrl(files, path, a.getAttribute("href") ?? "", "a link", issues);
+      checkNavigation(path, a.getAttribute("href") ?? "", "a link");
     }
     for (const a of root.querySelectorAll("area[href]")) {
-      checkUrl(files, path, a.getAttribute("href") ?? "", "an image-map link", issues);
+      checkNavigation(path, a.getAttribute("href") ?? "", "an image-map link");
     }
     for (const l of root.querySelectorAll("link[href]")) {
       checkUrl(files, path, l.getAttribute("href") ?? "", "a <link>", issues);
@@ -151,6 +182,17 @@ export const links: Check = ({ source }) => {
     for (const style of root.querySelectorAll("style")) {
       for (const m of style.textContent.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
         checkUrl(files, path, m[1]!.trim(), "an inline-style url()", issues);
+      }
+    }
+    if (checkFragments) for (const element of root.querySelectorAll("[style]")) {
+      const css = element.getAttribute("style") ?? "";
+      for (const m of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
+        if (isExternalUrl(m[1]!)) {
+          issues.push(err("links", path, `The inline style loads an external asset (${m[1]}). Ship the file in the build.`,
+            `สไตล์โหลดไฟล์ภายนอก (${m[1]}) กรุณาใส่ไฟล์ไว้ใน build`));
+        } else {
+          checkUrl(files, path, m[1]!.trim(), "an inline-style url()", issues);
+        }
       }
     }
   }

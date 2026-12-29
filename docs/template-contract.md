@@ -242,6 +242,13 @@ A bolt.new chat cannot pass a built site as one tool argument (on 2026-10-17 a 1
 6. "reduce image sizes" means the build is over 30 MB, 2000 files or 10 MB per file. Compress or resize images and submit again.
 7. Only if the site cannot be published: call `begin_upload`, then `upload_files` with every file in `dist/` as `{ "path", "content", "encoding", "part" }`, at most 20,000 characters of content per call (cut larger files into parts 0, 1, 2 ...), then `finish_upload`. The result is the same as `submit_template_url`. The batch size is `UPLOAD_BATCH_CHARS` in `workers/template-mcp/src/submit.ts`.
 
+### Fast Mode in bolt.new
+
+1. Anjuna's owner creates a Builder key with **อนุญาตให้ bolt.new ติดตั้ง Fast Mode** selected. Copy the key into the bolt.new MCP connector when it is shown at creation.
+2. Publish the static site in bolt.new and call `probe_url`. For a preflight, call `check_template` with `mode: "fast"`, `url` and `brand_name`. Call `submit_template_url` with `mode: "fast"`, the published `url`, the target apex `domain` and the exact `brand_name` shown on the site.
+3. Fix each `rejected` issue and republish. Fast Mode blocks unresolved local pages or assets, broken internal fragments, and unreachable external HTTPS destinations. Use local paths for pages and assets in the build. The landing page must have a `data-brand` label and all `data-brand` labels and `og:site_name` tags must match the submitted brand name.
+4. When the user asks to install, call `install_fast_template` with the `import_id` from `ready_to_install` and the brand's `keyword_default`. Anjuna validates the domain, checks the stored build again and starts the install with those exact bytes. Review any `confirm_warnings` response before confirming it. Open the returned Anjuna brand link to track progress.
+
 Hosting badges that the platform injects at publish time (today: the bolt.host `https://bolt.new/badge.js` script) are removed during URL import and reported as a `host-badge` warning. They never reach the sealed template.
 
 The owner and employees can paste the same published URL into "Import from URL" on the dashboard's Templates screen. It runs the same pipeline.
